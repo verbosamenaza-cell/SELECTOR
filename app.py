@@ -184,9 +184,9 @@ def clasificar_espaciamiento_rqd(rqd):
 
 
 # ===================== GRÁFICOS =====================
-C_MEJOR, C_VIABLE, C_DESCARTADO = "#6B4226", "#C4A887", "#9B3B2E"
-C_COMPONENTES = {"Geometría": "#3E2A1D", "Mineral": "#7A4E2D",
-                 "Techo": "#B8926A", "Piso": "#DCCBB5"}
+C_MEJOR, C_VIABLE, C_DESCARTADO = "#FFD72E", "#6E6E76", "#E0554A"
+C_COMPONENTES = {"Geometría": "#FFD72E", "Mineral": "#C99A06",
+                 "Techo": "#8C7224", "Piso": "#6E6E76"}
 
 
 def grafico_totales(resultados):
@@ -200,7 +200,7 @@ def grafico_totales(resultados):
         x = p.total
         ax.text(x + (1 if x >= 0 else -1), barra.get_y() + barra.get_height() / 2,
                 str(x), va="center", ha="left" if x >= 0 else "right", fontsize=9)
-    ax.axvline(0, color="#4A382C", linewidth=0.8)
+    ax.axvline(0, color="#77777F", linewidth=0.8)
     ax.set_xlabel("Puntaje total")
     ax.set_title("Idoneidad de los métodos de explotación", fontweight="bold")
     ax.spines[["top", "right"]].set_visible(False)
@@ -234,7 +234,7 @@ def grafico_apilado(resultados):
 
 
 # ===================== INFORME PDF =====================
-CAFE_PDF = colors.HexColor("#4A2E1C")
+CAFE_PDF = colors.HexColor("#1C1C1F")
 
 
 def _png(fig):
@@ -249,11 +249,11 @@ def _tabla(filas, anchos):
     t = Table(filas, colWidths=[a * cm for a in anchos], repeatRows=1)
     t.setStyle(TableStyle([
         ("FONTSIZE", (0, 0), (-1, -1), 8.5),
-        ("GRID", (0, 0), (-1, -1), 0.25, colors.HexColor("#D5C4B2")),
+        ("GRID", (0, 0), (-1, -1), 0.25, colors.HexColor("#D2D2D6")),
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F5EFE8")]),
+        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F6F6F7")]),
         ("BACKGROUND", (0, 0), (-1, 0), CAFE_PDF),
-        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.HexColor("#FFD72E")),
         ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold")]))
     return t
 
@@ -380,42 +380,50 @@ def formulario():
 
 
 # ===================== DISEÑO =====================
-TEMA = {"theme.base": "light", "theme.primaryColor": "#6B4226",
-        "theme.backgroundColor": "#FBF9F6", "theme.secondaryBackgroundColor": "#F1EAE2",
-        "theme.textColor": "#2E1F16"}
+TEMA = {"theme.base": "dark", "theme.primaryColor": "#FFD72E",
+        "theme.backgroundColor": "#141416", "theme.secondaryBackgroundColor": "#1C1C1F",
+        "theme.textColor": "#F4F4F5"}
 
 CSS = """
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap');
 html, body, .stApp, button, input { font-family: 'Inter', Arial, sans-serif; }
-h1, h2, h3 { font-family: 'Inter', Arial, sans-serif !important; font-weight: 700 !important; color: #2E1F16; letter-spacing: -0.01em; }
-[data-testid="stSidebar"] h3 { font-size: 1.05rem !important; border-bottom: 2px solid #6B4226; padding-bottom: .35rem !important; }
-h1 { font-size: 2.2rem !important; border-bottom: 3px solid #6B4226;
-     padding-bottom: .8rem !important; margin-bottom: 1.5rem !important; }
+h1, h2, h3 { font-family: 'Inter', Arial, sans-serif !important; font-weight: 700 !important;
+             color: #FFFFFF; letter-spacing: -0.01em; }
+h1 { font-size: 2.2rem !important; margin-bottom: 1.2rem !important; }
+.stApp { background: #141416; }
+header[data-testid="stHeader"] { background: transparent; }
 #MainMenu, [data-testid="stAppDeployButton"], footer { display: none; }
 .block-container { max-width: 1080px; padding-top: 3.5rem; }
-[data-testid="stSidebar"] { background: #F1EAE2; border-right: 1px solid #D5C4B2; }
+[data-testid="stSidebar"] { background: #1A1A1D; border-right: 1px solid #2E2E32; }
+[data-testid="stSidebar"] h3 { font-size: 1.05rem !important; border-bottom: 2px solid #FFD72E;
+                              padding-bottom: .35rem !important; }
 [data-testid="stSelectbox"] div[data-baseweb="select"] > div,
 [data-testid="stSelectbox"] [role="group"],
 [data-testid="stNumberInputContainer"] {
-    background: #FFF !important; border: 1.5px solid #8A5A36 !important;
-    border-radius: 6px !important; box-shadow: 0 2px 0 #D5C4B2; }
-[data-testid="stSelectbox"] svg { color: #6B4226; fill: #6B4226; }
-[data-testid="stNumberInput"] button { background: #6B4226; color: #FFF; border-radius: 0; }
-[data-testid="stNumberInput"] button:hover { background: #2E1F16; color: #FFF; }
+    background: #232327 !important; border: 1px solid #48484F !important;
+    border-radius: 12px !important; }
+[data-testid="stSelectbox"] div[data-baseweb="select"] > div:hover,
+[data-testid="stSelectbox"] [role="group"]:hover,
+[data-testid="stNumberInputContainer"]:focus-within { border-color: #FFD72E !important; }
+[data-testid="stSelectbox"] svg { color: #FFD72E; fill: #FFD72E; }
+[data-testid="stNumberInput"] button { background: #2E2A18; color: #FFD72E; border-radius: 0; }
+[data-testid="stNumberInput"] button:hover { background: #FFD72E; color: #141416; }
 [data-testid="stRadio"] [role="radiogroup"] label {
-    background: #FFF; border: 1.5px solid #8A5A36; border-radius: 6px; padding: .3rem .7rem; }
+    background: #232327; border: 1px solid #48484F; border-radius: 12px; padding: .3rem .7rem; }
+[data-testid="stRadio"] [role="radiogroup"] label:has(input:checked) {
+    background: #2E2A18; border-color: #FFD72E; }
 [data-testid="stDownloadButton"] button {
-    background: #6B4226; border: 0; border-radius: 6px; padding: .65rem 1.6rem; }
+    background: linear-gradient(90deg, #FFF08A, #FFD72E 55%, #E5B50B);
+    border: 0; border-radius: 14px; padding: .75rem 2rem; }
 [data-testid="stDownloadButton"] button, [data-testid="stDownloadButton"] button p {
-    color: #FFF; font-weight: 600; }
-[data-testid="stDownloadButton"] button:hover { background: #2E1F16; }
-button:focus-visible { outline: 3px solid #B8926A !important; outline-offset: 2px; }
+    color: #141416; font-weight: 600; }
+[data-testid="stDownloadButton"] button:hover { filter: brightness(1.08); }
+button:focus-visible { outline: 3px solid #FFF08A !important; outline-offset: 2px; }
 [data-testid="stAlertContainer"] {
-    background: #FFF; border: 1px solid #D5C4B2; border-left: 6px solid #6B4226;
-    border-radius: 4px; }
-[data-testid="stAlertContainer"] p { color: #2E1F16; font-size: 1.1rem; }
-[data-testid="stExpander"] details { background: #FFF; border-color: #D5C4B2; }
+    background: #232115; border: 1px solid #FFD72E; border-radius: 14px; }
+[data-testid="stAlertContainer"] p { color: #FFD72E; font-size: 1.1rem; }
+[data-testid="stExpander"] details { background: #1C1C1F; border-color: #2E2E32; border-radius: 14px; }
 </style>
 """
 
@@ -426,9 +434,10 @@ def aplicar_estilo():
             st._config.set_option(clave, valor)
         st.rerun()  # el tema se aplica en la siguiente ejecución
     st.markdown(CSS, unsafe_allow_html=True)
-    plt.rcParams.update({"text.color": "#2E1F16", "axes.labelcolor": "#2E1F16",
-                         "axes.edgecolor": "#BBA58F", "xtick.color": "#4A382C",
-                         "ytick.color": "#4A382C"})
+    plt.rcParams.update({"figure.facecolor": "#1C1C1F", "axes.facecolor": "#1C1C1F",
+                         "savefig.facecolor": "#1C1C1F", "text.color": "#F4F4F5",
+                         "axes.labelcolor": "#A1A1AA", "axes.edgecolor": "#3A3A40",
+                         "xtick.color": "#C4C4CA", "ytick.color": "#C4C4CA"})
 
 
 # ===================== APLICACIÓN =====================
