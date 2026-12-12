@@ -236,12 +236,13 @@ def grafico_apilado(resultados, paleta=None):
 
 
 # ===================== INFORME PDF =====================
-OLIVA = colors.HexColor("#4B5320")
-PALETA_PDF = ("#556B2F", "#B5BD8F", "#A8503C")
-COMPONENTES_PDF = {"Geometría": "#3B4218", "Mineral": "#6B7A2A",
-                   "Techo": "#9CA862", "Piso": "#CBD1A8"}
-ESTILO_CLARO = {"text.color": "#23270F", "axes.labelcolor": "#3B4218",
-                "axes.edgecolor": "#8A9163", "xtick.color": "#23270F", "ytick.color": "#23270F"}
+ORO = colors.HexColor("#FFD72E")
+TEXTO = colors.HexColor("#F4F4F5")
+PALETA_PDF = ("#FFD72E", "#6E6E76", "#E0554A")
+COMPONENTES_PDF = {"Geometría": "#FFD72E", "Mineral": "#C99A06",
+                   "Techo": "#8C7224", "Piso": "#6E6E76"}
+ESTILO_PDF = {"text.color": "#F4F4F5", "axes.labelcolor": "#C4C4CA",
+              "axes.edgecolor": "#55555C", "xtick.color": "#E4E4E7", "ytick.color": "#E4E4E7"}
 
 # Orden de costo del libro (1 = menor costo). Comentarios: (orden, a favor, a vigilar)
 COSTOS = {
@@ -263,18 +264,20 @@ COSTOS = {
 
 
 def _fondo(lienzo, doc):
-    """Fondo verde olivo muy tenue con cuadrícula."""
+    """Fondo negro con cuadrícula gris amplia y filete dorado."""
     ancho, alto = A4
     lienzo.saveState()
-    lienzo.setFillColor(colors.HexColor("#F4F6EA"))
+    lienzo.setFillColor(colors.HexColor("#141416"))
     lienzo.rect(0, 0, ancho, alto, stroke=0, fill=1)
-    lienzo.setStrokeColor(colors.HexColor("#E0E5CC"))
+    lienzo.setStrokeColor(colors.HexColor("#29292E"))
     lienzo.setLineWidth(0.5)
-    paso = 0.7 * cm
+    paso = 1.2 * cm
     for i in range(int(ancho / paso) + 1):
         lienzo.line(i * paso, 0, i * paso, alto)
     for j in range(int(alto / paso) + 1):
         lienzo.line(0, j * paso, ancho, j * paso)
+    lienzo.setFillColor(ORO)
+    lienzo.rect(0, alto - 0.22 * cm, ancho, 0.22 * cm, stroke=0, fill=1)
     lienzo.restoreState()
 
 
@@ -315,25 +318,26 @@ def _tabla(filas, anchos):
     t = Table(filas, colWidths=[a * cm for a in anchos], repeatRows=1)
     t.setStyle(TableStyle([
         ("FONTSIZE", (0, 0), (-1, -1), 8.5),
-        ("GRID", (0, 0), (-1, -1), 0.25, colors.HexColor("#C3C9A6")),
+        ("GRID", (0, 0), (-1, -1), 0.25, colors.HexColor("#3A3A40")),
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F9FAF3")]),
-        ("BACKGROUND", (0, 0), (-1, 0), OLIVA),
-        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.HexColor("#1C1C1F"), colors.HexColor("#232327")]),
+        ("TEXTCOLOR", (0, 1), (-1, -1), TEXTO),
+        ("BACKGROUND", (0, 0), (-1, 0), ORO),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.HexColor("#141416")),
         ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold")]))
     return t
 
 
 def generar_pdf(y, resultados):
-    with plt.rc_context(ESTILO_CLARO):
+    with plt.rc_context(ESTILO_PDF):
         return _construir_pdf(y, resultados)
 
 
 def _construir_pdf(y, resultados):
     estilos = getSampleStyleSheet()
-    titulo = ParagraphStyle("t", parent=estilos["Title"], textColor=OLIVA, fontSize=18)
-    h2 = ParagraphStyle("h2", parent=estilos["Heading2"], textColor=OLIVA)
-    normal = estilos["Normal"]
+    titulo = ParagraphStyle("t", parent=estilos["Title"], textColor=ORO, fontSize=18)
+    h2 = ParagraphStyle("h2", parent=estilos["Heading2"], textColor=ORO)
+    normal = ParagraphStyle("n", parent=estilos["Normal"], textColor=TEXTO)
     buf = BytesIO()
     doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=2 * cm, rightMargin=2 * cm,
                             topMargin=1.8 * cm, bottomMargin=1.8 * cm,
