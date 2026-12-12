@@ -11,8 +11,12 @@ from io import BytesIO
 import matplotlib
 import numpy as np
 import plotly.graph_objects as go
+from matplotlib.colors import LinearSegmentedColormap
 
 matplotlib.use("Agg")
+import logging  # noqa: E402
+
+logging.getLogger("matplotlib.font_manager").setLevel(logging.ERROR)
 import matplotlib.pyplot as plt  # noqa: E402
 import pandas as pd  # noqa: E402
 import streamlit as st  # noqa: E402
@@ -249,6 +253,17 @@ ESTILO_PDF = {"font.family": ["Times New Roman", "STIXGeneral"],
 
 # Comentarios: (orden de costo del libro, elegir si, cifras clave, verificar antes de decidir)
 # Cifras históricas del libro, leídas con OCR: contrastar con el original.
+SEGURIDAD = {
+    "Cielo abierto": "riesgo en taludes y flota; sin caída de techo.",
+    "Hundimiento por bloques": "hundimiento poco controlable y rocas colgadas.",
+    "Cámaras por subnivel": "personal fuera del vacío; cuidado en chimeneas.",
+    "Hundimiento por subniveles": "confiable; mecánica de rocas crítica en profundidad.",
+    "Tajeo largo": "estallidos de roca en profundidad; frentes altos.",
+    "Cámaras y pilares": "caída de techo y ventilación deficiente.",
+    "Cámaras almacén": "planchoneo y atoros en chutes.",
+    "Corte y relleno": "techo controlado; pirita en relave puede generar SO2.",
+    "Entibación con marcos": "trabajo manual con alta exposición.",
+}
 COSTOS = {
     "Cielo abierto": (None,
         "el desbroce real es menor que el de equilibrio: (costo subterráneo - costo a cielo abierto) / costo del estéril.",
@@ -318,6 +333,7 @@ def _comentarios(resultados, h2, normal):
         texto = (f"<b>{i}. {p.metodo}</b> ({p.total} puntos, {costo})<br/>"
                  f"<b>Elegir si:</b> {elegir}<br/>"
                  f"<b>Cifras:</b> {cifras}<br/>"
+                 f"<b>Seguridad:</b> {SEGURIDAD[p.metodo]}<br/>"
                  f"<b>Verificar:</b> {verificar} Zona más débil: {debil} ({zonas[debil]}).")
         story += [Paragraph(texto, normal), Spacer(1, 6)]
     if len(viables) > 1:
@@ -373,6 +389,10 @@ def _construir_pdf(y, resultados):
              Paragraph(f"Generado el {datetime.now():%d/%m/%Y %H:%M}", normal), Spacer(1, 10),
              Paragraph("Resultado", h2), Paragraph(resumen, normal), Spacer(1, 8),
              Image(_png(grafico_totales(resultados, PALETA_PDF)), width=16 * cm, height=8.9 * cm),
+             Paragraph("Corte del depósito", h2),
+             Image(_png(corte_deposito(y)), width=17 * cm, height=7.8 * cm),
+             Paragraph("Esquema conceptual: rumbo N-S, coordenadas locales desde cero, "
+                       "extensión y leyes ilustrativas.", normal),
              *_comentarios(resultados, h2, normal),
              Paragraph("Datos ingresados", h2)]
 
@@ -480,8 +500,9 @@ def formulario():
 
 
 # ===================== DEPÓSITO 3D (esquema conceptual) =====================
-def figura_deposito(y, este, norte, cota, potencia, buzamiento):
-    """Cuerpo mineralizado: rumbo Norte, buzamiento al Este, leyes ilustrativas."""
+def geometria_deposito(y, potencia, buzamiento):
+    """Cuerpo centrado en E=0, N=0; superficie en cota 0. Rumbo N, buzamiento al E."""
+    este = norte = 0.0
     masivo = y.forma == "M"
     largo = max(1.5 * potencia, 120.0) if masivo else 300.0
     ancho = largo if masivo else 250.0
@@ -525,21 +546,90 @@ def figura_deposito(y, este, norte, cota, potencia, buzamiento):
             ley += 0.85 * np.exp(-((pa - ca)**2 + (pb - cb)**2) / 0.02)
     ley = np.clip(ley, 0, 1)
 
-    desfase = cota - (y.profundidad_m or 0) - max(c[2].max() for c in cajas)
+    desfase = -(y.profundidad_m or 0) - max(c[2].max() for c in cajas)
+    cajas = [(cx, cy, cz + desfase) for cx, cy, cz in cajas]
+
+    def corte():  # sección vertical Este-Cota por N = 0
+        b = np.linspace(-1, 1, 200)
+        cero = np.zeros_like(b)
+        lados = [mundo(cero, b, k * semiespesor(cero, b)) for k in (1, -1)]
+        return [(x, z + desfase) for x, _, z in lados]
+
+    return cajas, (px, py, pz + desfase), ley, corte(), largo, ancho
+
+
+def dimensiones(y):
+    """Potencia (m) y buzamiento (°): valor ingresado o representativo de la categoría."""
+    potencia = st.session_state.get("potencia_m") or {"E": 5, "IT": 20, "P": 60, "MP": 120}[y.potencia]
+    buz = st.session_state.get("incl_g")
+    if buz is None:
+        buz = {"T": 10, "IT": 40, "IN": 70}[y.inclinacion]
+    return potencia, buz
+
+
+def corte_deposito(y):
+    """Figura para el PDF: corte vertical y vista en el espacio."""
+    potencia, buz = dimensiones(y)
+    cajas, (px, py, pz), ley, (techo, piso), largo, ancho = geometria_deposito(y, potencia, buz)
+    mapa = LinearSegmentedColormap.from_list("ley", ["#C9C9CF", "#E5B50B", "#7A4E00"])
+    fig = plt.figure(figsize=(10, 4.6))
+
+    ax = fig.add_subplot(1, 2, 1)
+    franja = np.abs(py) < 0.08 * largo
+    ax.scatter(px[franja], pz[franja], c=ley[franja], cmap=mapa, vmin=0, vmax=1, s=7)
+    ax.plot(*techo, color="#2B2B30", lw=1.3, label="Caja techo")
+    ax.plot(*piso, color="#2B2B30", lw=1.3, ls="--", label="Caja piso")
+    ax.axhline(0, color="#8A6D1D", lw=2)
+    xmin, xmax = min(px.min(), -100), max(px.max(), 100)
+    ax.text(xmin, 4, "Superficie (cota 0)", va="bottom", fontsize=9)
+    alto = np.argmax(techo[1])
+    xt, zt = techo[0][alto], techo[1][alto]
+    ax.annotate("", xy=(xt, zt), xytext=(xt, 0), arrowprops=dict(arrowstyle="<->", lw=0.9))
+    ax.text(xt, zt / 2, f" {y.profundidad_m or 0:g} m", fontsize=9, va="center")
+    ax.set_xlim(xmin - 20, xmax + 20)
+    ax.set_ylim(min(pz.min(), piso[1].min()) - 20, 30)
+    ax.set_aspect("equal", adjustable="datalim")
+    ax.set_title(f"Corte Este-Oeste (N = 0): buzamiento {buz:g}° E, potencia {potencia:g} m",
+                 fontsize=10)
+    ax.set_xlabel("Este (m)")
+    ax.set_ylabel("Cota (m)")
+    ax.legend(frameon=False, fontsize=8, loc="lower left")
+
+    ax3 = fig.add_subplot(1, 2, 2, projection="3d")
+    paso = max(1, px.size // 1500)
+    pts = ax3.scatter(px[::paso], py[::paso], pz[::paso], c=ley[::paso], cmap=mapa,
+                      vmin=0, vmax=1, s=4)
+    lado = max(largo, ancho) * 0.6
+    gx, gy = np.meshgrid([-lado, lado], [-lado, lado])
+    ax3.plot_surface(gx, gy, np.zeros_like(gx), color="#E5B50B", alpha=0.18)
+    ax3.set_box_aspect((2 * lado, 2 * lado, max(-pz.min(), 0.6 * lado)))
+    ax3.view_init(elev=18, azim=-68)
+    ax3.set_title("Vista en el espacio", fontsize=10)
+    ax3.set_xlabel("Este (m)")
+    ax3.set_ylabel("Norte (m)")
+    ax3.set_zlabel("Cota (m)")
+    ax3.tick_params(labelsize=7)
+    fig.colorbar(pts, ax=ax3, shrink=0.55, pad=0.12, label="Ley relativa")
+    fig.subplots_adjust(left=0.07, right=0.95, bottom=0.12, top=0.9, wspace=0.08)
+    return fig
+
+
+def figura_deposito(y, potencia, buzamiento):
+    cajas, (px, py, pz), ley, _, largo, ancho = geometria_deposito(y, potencia, buzamiento)
     fig = go.Figure(go.Scatter3d(
-        x=px, y=py, z=pz + desfase, mode="markers", name="Mineral",
+        x=px, y=py, z=pz, mode="markers", name="Mineral",
         marker=dict(size=2.5, color=ley, cmin=0, cmax=1,
                     colorscale=[[0, "#4A4A52"], [0.5, "#C99A06"], [1, "#FFF08A"]],
                     colorbar=dict(title="Ley relativa", thickness=12)),
         hovertemplate="E %{x:.0f}<br>N %{y:.0f}<br>Cota %{z:.0f}<extra>Mineral</extra>"))
     for (cx, cy, cz), nombre, color in zip(cajas, ("Caja techo", "Caja piso"),
                                            ("#A1A1AA", "#6E6E76")):
-        fig.add_trace(go.Surface(x=cx, y=cy, z=cz + desfase, name=nombre, opacity=0.25,
+        fig.add_trace(go.Surface(x=cx, y=cy, z=cz, name=nombre, opacity=0.25,
                                  showscale=False, colorscale=[[0, color], [1, color]],
                                  hovertemplate=f"<extra>{nombre}</extra>"))
     lado = max(largo, ancho) * 0.75
-    gx, gy = np.meshgrid([este - lado, este + lado], [norte - lado, norte + lado])
-    fig.add_trace(go.Surface(x=gx, y=gy, z=np.full(gx.shape, cota), name="Superficie",
+    gx, gy = np.meshgrid([-lado, lado], [-lado, lado])
+    fig.add_trace(go.Surface(x=gx, y=gy, z=np.zeros(gx.shape), name="Superficie",
                              opacity=0.18, showscale=False,
                              colorscale=[[0, "#FFD72E"], [1, "#FFD72E"]],
                              hovertemplate="<extra>Superficie</extra>"))
@@ -548,22 +638,15 @@ def figura_deposito(y, este, norte, cota, potencia, buzamiento):
         height=560, margin=dict(l=0, r=0, t=0, b=0), paper_bgcolor="#1C1C1F",
         font=dict(family="Figtree, Arial", color="#F4F4F5"), showlegend=False,
         scene=dict(aspectmode="data", xaxis=dict(title="Este (m)", **eje),
-                   yaxis=dict(title="Norte (m)", **eje), zaxis=dict(title="Cota (msnm)", **eje),
+                   yaxis=dict(title="Norte (m)", **eje), zaxis=dict(title="Cota (m)", **eje),
                    camera=dict(eye=dict(x=0.3, y=-1.8, z=0.6))))
     return fig
 
 
 def seccion_deposito(y):
     st.subheader("Depósito (esquema conceptual)")
-    c1, c2, c3 = st.columns(3)
-    este = c1.number_input("Este referencial (m)", value=10000.0, step=100.0)
-    norte = c2.number_input("Norte referencial (m)", value=20000.0, step=100.0)
-    cota = c3.number_input("Cota de superficie (msnm)", value=3500.0, step=50.0)
-    potencia = st.session_state.get("potencia_m") or {"E": 5, "IT": 20, "P": 60, "MP": 120}[y.potencia]
-    buz = st.session_state.get("incl_g")
-    if buz is None:
-        buz = {"T": 10, "IT": 40, "IN": 70}[y.inclinacion]
-    st.plotly_chart(figura_deposito(y, este, norte, cota, potencia, buz))
+    potencia, buz = dimensiones(y)
+    st.plotly_chart(figura_deposito(y, potencia, buz))
     st.caption(f"Rumbo N-S referencial · buzamiento {buz:g}° E · potencia {potencia:g} m · "
                f"techo a {y.profundidad_m or 0:g} m de la superficie. Extensión y leyes ilustrativas.")
 
