@@ -16,10 +16,15 @@ Optimizaciones respecto a la versión anterior
 from __future__ import annotations
 
 import logging
+import shutil
+import subprocess
+import tempfile
+import zipfile
 from dataclasses import astuple, dataclass
 from datetime import datetime
 from functools import lru_cache
 from io import BytesIO
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -224,8 +229,6 @@ def clasificar_espaciamiento_rqd(rqd):
 
 # ===================== GRÁFICOS (Figure, sin pyplot) =====================
 C_MEJOR, C_VIABLE, C_DESCARTADO = "#FFD72E", "#6E6E76", "#E0554A"
-C_COMPONENTES = {"Geometría": "#FFD72E", "Mineral": "#C99A06",
-                 "Techo": "#8C7224", "Piso": "#6E6E76"}
 
 ESTILO_PANTALLA = {"figure.facecolor": "#1C1C1F", "axes.facecolor": "#1C1C1F",
                    "savefig.facecolor": "#1C1C1F", "text.color": "#F4F4F5",
@@ -233,18 +236,18 @@ ESTILO_PANTALLA = {"figure.facecolor": "#1C1C1F", "axes.facecolor": "#1C1C1F",
                    "xtick.color": "#C4C4CA", "ytick.color": "#C4C4CA"}
 
 
-def _png(fig, dpi=130, transparent=False):
+def _png(fig, dpi=130, transparent=False, formato="png"):
     buf = BytesIO()
-    fig.savefig(buf, format="png", dpi=dpi, transparent=transparent)
+    fig.savefig(buf, format=formato, dpi=dpi, transparent=transparent)
     return buf.getvalue()
 
 
-def _renderizar(constructor, estilo, *args, dpi=130, transparent=False):
+def _renderizar(constructor, estilo, *args, dpi=130, transparent=False, formato="png"):
     """Construye y guarda la figura dentro del mismo contexto de estilo (los ticks se
     crean de forma diferida, así que el estilo debe seguir activo al guardar)."""
     with rc_context(estilo):
         fig = constructor(*args)
-        return None if fig is None else _png(fig, dpi, transparent)
+        return None if fig is None else _png(fig, dpi, transparent, formato)
 
 
 def grafico_totales(resultados, paleta=None):
@@ -273,37 +276,9 @@ def grafico_totales(resultados, paleta=None):
     return fig
 
 
-def grafico_apilado(resultados, paleta=None):
-    comp = paleta or C_COMPONENTES
-    viables = [p for p in resultados if not p.descartado]
-    if not viables:
-        return None
-    fig = Figure(figsize=(9, 4.5))
-    ax = fig.subplots()
-    x = np.arange(len(viables))
-    base = np.zeros(len(viables))
-    for etiqueta, attr in zip(comp, ("geometria", "mineral", "techo", "piso")):
-        valores = np.array([getattr(p, attr) for p in viables])
-        ax.bar(x, valores, bottom=base, label=etiqueta, color=comp[etiqueta])
-        base = base + valores
-    ax.set_xticks(x)
-    ax.set_xticklabels([p.metodo for p in viables], rotation=30, ha="right")
-    ax.set_ylabel("Puntaje")
-    ax.set_title("Aporte por componente (métodos viables)", fontweight="bold")
-    ax.spines[["top", "right"]].set_visible(False)
-    ax.legend(frameon=False, ncol=4, fontsize=8, loc="upper right")
-    fig.tight_layout()
-    return fig
-
-
 @st.cache_data(show_spinner=False, max_entries=32)
 def png_totales(c):
     return _renderizar(grafico_totales, ESTILO_PANTALLA, _calcular(c))
-
-
-@st.cache_data(show_spinner=False, max_entries=32)
-def png_apilado(c):
-    return _renderizar(grafico_apilado, ESTILO_PANTALLA, _calcular(c))
 
 
 # ===================== DEPÓSITO 3D (esquema conceptual) =====================
@@ -427,8 +402,6 @@ def corte_deposito(y):
 ORO = colors.HexColor("#FFD72E")
 TEXTO = colors.HexColor("#141416")
 PALETA_PDF = ("#E5B50B", "#A9A9B0", "#C0473C")
-COMPONENTES_PDF = {"Geometría": "#2B2B30", "Mineral": "#C99A06",
-                   "Techo": "#F2CB3D", "Piso": "#B8B8BF"}
 # STIXGeneral viene con matplotlib: evita buscar fuentes del sistema (lento) en cada figura
 ESTILO_PDF = {"font.family": "serif", "font.serif": ["STIXGeneral"],
               "text.color": "#141416", "axes.labelcolor": "#2B2B30",
@@ -525,7 +498,8 @@ def _imagen_pdf(constructor, ancho_cm, alto_cm, *args):
     return Image(BytesIO(png), width=ancho_cm * cm, height=alto_cm * cm)
 
 
-def generar_pdf(y):
+def _pdf_reportlab(y):
+    """Respaldo si el servidor no tiene LaTeX instalado."""
     resultados = calcular(y)
     estilos = getSampleStyleSheet()
     titulo = ParagraphStyle("t", parent=estilos["Title"], textColor=TEXTO, fontName="Times-Bold", fontSize=19)
@@ -570,9 +544,6 @@ def generar_pdf(y):
     story += [Spacer(1, 6), Paragraph("Ranking detallado", h2),
               _tabla(filas, (0.7, 4.6, 1.3, 1.5, 1.3, 1.2, 1.3, 2.1, 2.0))]
 
-    if any(not p.descartado for p in resultados):
-        story += [Spacer(1, 8),
-                  _imagen_pdf(lambda r: grafico_apilado(r, COMPONENTES_PDF), 16, 8, resultados)]
     story += [Spacer(1, 8), Paragraph(
         "Nota: el método asigna puntajes de idoneidad, no probabilidades. Un valor de -49 en "
         "cualquier cuadro descarta el método; Cielo abierto también se descarta si la "
@@ -582,22 +553,171 @@ def generar_pdf(y):
     return buf.getvalue()
 
 
+# ===================== INFORME EN LaTeX =====================
+_ESC_TEX = {"\\": r"\textbackslash{}", "&": r"\&", "%": r"\%", "$": r"\$", "#": r"\#",
+            "_": r"\_", "{": r"\{", "}": r"\}", "~": r"\textasciitilde{}",
+            "^": r"\textasciicircum{}", "°": r"\textdegree{}", "·": r"\textperiodcentered{}"}
+
+
+def tex(texto):
+    """Escapa caracteres especiales de LaTeX."""
+    return "".join(_ESC_TEX.get(ch, ch) for ch in str(texto))
+
+
+PREAMBULO_TEX = r"""\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{textcomp}
+\usepackage{mathptmx}
+\usepackage[a4paper,left=2cm,right=2cm,top=1.8cm,bottom=1.8cm]{geometry}
+\usepackage[table]{xcolor}
+\usepackage{graphicx,booktabs,array,tabularx,eso-pic,tikz}
+\definecolor{oro}{HTML}{FFD72E}
+\definecolor{texto}{HTML}{141416}
+\definecolor{rejilla}{HTML}{E2E2E6}
+\definecolor{filagris}{HTML}{F7F7F8}
+\AtBeginDocument{\color{texto}}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{6pt}
+\sloppy
+\pagestyle{empty}
+\AddToShipoutPictureBG{\AtPageLowerLeft{%
+  \begin{tikzpicture}[overlay]
+    \draw[step=1.2cm,color=rejilla,line width=0.25pt] (0,0) grid (\paperwidth,\paperheight);
+    \fill[oro] (0,\paperheight-0.22cm) rectangle (\paperwidth,\paperheight);
+  \end{tikzpicture}}}
+\newcommand{\seccion}[1]{\par\vspace{4pt}{\large\bfseries #1}\par\nopagebreak\vspace{2pt}}
+\begin{document}
+"""
+
+
+def _tabla_tex(cabecera, filas, spec):
+    lineas = [r"{\small", r"\rowcolors{2}{white}{filagris}",
+              r"\begin{tabularx}{\textwidth}{" + spec + "}", r"\toprule",
+              r"\rowcolor{oro}" + " & ".join(r"\textbf{" + tex(h) + "}" for h in cabecera)
+              + r" \\", r"\midrule"]
+    lineas += [" & ".join(tex(c) for c in fila) + r" \\" for fila in filas]
+    lineas += [r"\bottomrule", r"\end{tabularx}", "}"]
+    return "\n".join(lineas)
+
+
+def construir_latex(y, resultados):
+    """Devuelve (código .tex, {nombre de figura: bytes})."""
+    viables = [p for p in resultados if not p.descartado]
+    mejor = viables[0] if viables else None
+    figuras = {
+        "totales.pdf": _renderizar(lambda r: grafico_totales(r, PALETA_PDF), ESTILO_PDF,
+                                   resultados, formato="pdf"),
+        "corte.png": _renderizar(corte_deposito, ESTILO_PDF, y, dpi=200),
+    }
+
+    resumen = (r"Método con mayor puntaje: \textbf{" + tex(mejor.metodo) + "} ("
+               + str(mejor.total) + " puntos)." if mejor else
+               "Todos los métodos fueron descartados con las características ingresadas.")
+    L = [PREAMBULO_TEX,
+         r"\begin{center}{\LARGE\bfseries Selección del método de explotación minera}\\[4pt]",
+         f"Generado el {datetime.now():%d/%m/%Y %H:%M}" + r"\end{center}",
+         r"\seccion{Resultado}", resumen,
+         r"\begin{center}\includegraphics[width=\linewidth]{totales.pdf}\end{center}",
+         r"\seccion{Corte del depósito}",
+         r"\begin{center}\includegraphics[width=\linewidth]{corte.png}\end{center}",
+         "Esquema conceptual: rumbo N-S, coordenadas locales desde cero, extensión y leyes "
+         "ilustrativas.",
+         r"\seccion{Comentario para la decisión}"]
+    if viables:
+        for i, p in enumerate(viables[:4], 1):
+            L.append(r"\textbf{" + f"{i}. " + tex(p.metodo) + r":} " + tex(CONSIDERACIONES[p.metodo]) + r"\par")
+    else:
+        L.append("Ningún método es viable: revisar los datos de entrada.")
+
+    filas = [["Forma", FORMA[y.forma]], ["Potencia", POTENCIA[y.potencia]],
+             ["Inclinación", INCLINACION[y.inclinacion]],
+             ["Distribución de leyes", DISTRIBUCION[y.distribucion]],
+             ["Profundidad (informativa)", f"{y.profundidad_m:g} m"]]
+    for nombre, z in (("Mineral", y.mineral), ("Techo", y.techo), ("Piso", y.piso)):
+        filas += [[f"{nombre}: resistencia de la roca", RESISTENCIA[z.resistencia]],
+                  [f"{nombre}: espaciamiento entre fracturas", ESPACIAMIENTO[z.espaciamiento]],
+                  [f"{nombre}: resistencia de discontinuidades",
+                   DISCONTINUIDADES[z.discontinuidades]]]
+    L += [r"\seccion{Datos ingresados}",
+          _tabla_tex(["Parámetro", "Valor"], filas, r">{\raggedright\arraybackslash}p{6.5cm}X")]
+
+    rel = relativo_al_mejor(resultados)
+    filas = []
+    for i, p in enumerate(resultados, 1):
+        pct = f"{rel[p.metodo]:.0f} %" if rel[p.metodo] is not None else "-"
+        filas.append([i, p.metodo, p.geometria, p.mineral, p.techo, p.piso, p.total, pct,
+                      "Descartado" if p.descartado else "Viable"])
+    L += [r"\seccion{Ranking detallado}",
+          _tabla_tex(["#", "Método", "Geom.", "Mineral", "Techo", "Piso", "Total",
+                      "% del mejor", "Estado"], filas, r"c>{\raggedright\arraybackslash}Xccccccc")]
+    L += [r"\par\vspace{6pt}",
+          tex("Nota: el método asigna puntajes de idoneidad, no probabilidades. Un valor de -49 "
+              "en cualquier cuadro descarta el método; Cielo abierto también se descarta si la "
+              "profundidad supera 500 m. El resultado es una guía preliminar que debe "
+              "complementarse con criterio técnico y económico."),
+          r"\end{document}"]
+    return "\n".join(L), figuras
+
+
+def compilar_latex(codigo, figuras):
+    """Compila con pdflatex. Devuelve (bytes del PDF o None, motivo del fallo)."""
+    exe = shutil.which("pdflatex")
+    if exe is None:
+        return None, "pdflatex no está instalado en el servidor"
+    with tempfile.TemporaryDirectory() as carpeta:
+        ruta = Path(carpeta)
+        (ruta / "informe.tex").write_text(codigo, encoding="utf-8")
+        for nombre, datos in figuras.items():
+            (ruta / nombre).write_bytes(datos)
+        try:
+            r = subprocess.run([exe, "-interaction=nonstopmode", "-halt-on-error", "informe.tex"],
+                               cwd=carpeta, capture_output=True, timeout=90)
+        except (subprocess.TimeoutExpired, OSError) as exc:
+            return None, str(exc)
+        pdf = ruta / "informe.pdf"
+        if r.returncode != 0 or not pdf.exists():
+            return None, r.stdout.decode("utf-8", "replace")[-600:]
+        return pdf.read_bytes(), ""
+
+
 @st.cache_data(show_spinner=False, max_entries=8)
-def pdf_bytes(c):
-    return generar_pdf(desde_clave(c))
+def generar_informe(c):
+    """PDF compilado con LaTeX (o ReportLab como respaldo) + zip con el código fuente."""
+    y = desde_clave(c)
+    codigo, figuras = construir_latex(y, calcular(y))
+    paquete = BytesIO()
+    with zipfile.ZipFile(paquete, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("informe.tex", codigo)
+        for nombre, datos in figuras.items():
+            z.writestr(nombre, datos)
+    pdf, error = compilar_latex(codigo, figuras)
+    if pdf is not None:
+        return {"pdf": pdf, "zip": paquete.getvalue(), "motor": "LaTeX", "error": ""}
+    return {"pdf": _pdf_reportlab(y), "zip": paquete.getvalue(), "motor": "ReportLab",
+            "error": error}
 
 
 @st.fragment
 def seccion_pdf(c):
     """Fragmento: pulsar el botón solo re-ejecuta esta función, no toda la página."""
-    if st.button("📄 Preparar informe PDF"):
-        with st.spinner("Generando informe..."):
-            pdf_bytes(c)
+    if st.button("📄 Preparar informe (LaTeX)"):
+        with st.spinner("Compilando informe..."):
+            generar_informe(c)
         st.session_state["pdf_listo"] = c
     listo = st.session_state.get("pdf_listo")
     if listo == c:
-        st.download_button("⬇️ Descargar informe PDF", data=pdf_bytes(c),
-                           file_name="seleccion_metodo_explotacion.pdf", mime="application/pdf")
+        informe = generar_informe(c)
+        if informe["motor"] != "LaTeX":
+            st.warning("No se pudo compilar con LaTeX; se generó el PDF con el motor de respaldo. "
+                       "Descarga el código .tex y compílalo en Overleaf o en tu equipo. "
+                       f"Motivo: {informe['error'][-200:]}")
+        col1, col2 = st.columns(2)
+        col1.download_button("⬇️ Descargar informe PDF", data=informe["pdf"],
+                             file_name="seleccion_metodo_explotacion.pdf",
+                             mime="application/pdf")
+        col2.download_button("⬇️ Código LaTeX (.zip)", data=informe["zip"],
+                             file_name="informe_latex.zip", mime="application/zip")
     elif listo is not None:
         st.caption("Los datos cambiaron: vuelve a preparar el informe.")
 
@@ -750,11 +870,6 @@ def main():
     if y.profundidad_m > PROF_MAX_CIELO_ABIERTO:
         st.caption(f"Cielo abierto descartado: profundidad > {PROF_MAX_CIELO_ABIERTO:g} m.")
     st.image(png_totales(c), width="stretch")
-
-    png = png_apilado(c)
-    if png is not None:
-        with st.expander("Ver aporte por componente"):
-            st.image(png, width="stretch")
 
     rel = relativo_al_mejor(resultados)
     tabla = pd.DataFrame([{
