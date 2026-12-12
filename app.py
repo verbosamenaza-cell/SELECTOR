@@ -434,45 +434,44 @@ ESTILO_PDF = {"font.family": "serif", "font.serif": ["STIXGeneral"],
               "text.color": "#141416", "axes.labelcolor": "#2B2B30",
               "axes.edgecolor": "#8A8A92", "xtick.color": "#141416", "ytick.color": "#141416"}
 
-# Comentarios: (orden de costo del libro, elegir si, cifras clave, verificar antes de decidir)
-# Cifras históricas del libro, leídas con OCR: contrastar con el original.
-COSTOS = {
-    "Cielo abierto": (None,
-        "el desbroce real es menor que el de equilibrio: (costo subterráneo - costo a cielo abierto) / costo del estéril.",
-        "mina Raúl: 35,3 t/hombre-guardia en tajo frente a 5,4-18,9 en subterráneo.",
-        "profundidad, taludes, botaderos, terreno superficial y permisos."),
-    "Hundimiento por bloques": (1,
-        "el cuerpo es masivo, grande, de baja ley y se hunde de forma controlada.",
-        "recuperación 80-85 %, dilución 10-15 %, 15-50 t/hombre-guardia.",
-        "estudio de hundibilidad y fragmentación; CAPEX y preparación largos afectan el VAN."),
-    "Cámaras por subnivel": (2,
-        "mineral y cajas son competentes y se busca alto ritmo sin personal bajo techo abierto.",
-        "recuperación 95-97 %, dilución 5-10 %, 15-40 t/hombre-guardia.",
-        "estabilidad del vacío, pilares y si habrá relleno (define secuencia y CAPEX)."),
-    "Hundimiento por subniveles": (3,
-        "el cuerpo es grande, la caja se hunde y se quiere mecanizar.",
-        "recuperación 85-88 %, dilución 10-15 % (hasta 25 %), 20-50 t/hombre-guardia.",
-        "ley de corte con dilución de 25 %; preparación extensa (25 %) y subsidencia."),
-    "Tajeo largo": (None,
-        "hay un manto continuo, casi horizontal (0-15°), con varios paneles adyacentes.",
-        "producción continua; inversión alta en soporte móvil.",
-        "continuidad de la capa, cubierta del techo y subsidencia."),
-    "Cámaras y pilares": (4,
-        "el cuerpo es un manto de potencia moderada con techo estable.",
-        "recuperación 50-75 %, sin relleno, 30-70 t/hombre-guardia en alta productividad.",
-        "diseño de pilares, caída de techo y valor del mineral que queda en pilares."),
-    "Cámaras almacén": (5,
-        "la veta es inclinada, regular y de buenas cajas.",
-        "US$ 7,95/t (San Rafael), recuperación 93-95 %, dilución 10-15 %, 5-15 t/hombre-guardia.",
-        "solo se extrae 30-40 % al inicio: capital inmovilizado, atoros y oxidación."),
-    "Corte y relleno": (6,
-        "la ley es alta, el cuerpo irregular y la roca regular a mala.",
-        "recuperación 93-95 %, dilución 15-30 %, 10-40 t/hombre-guardia.",
-        "costo del relleno y drenaje; que la ley pague el mayor OPEX."),
-    "Entibación con marcos": (8,
-        "quedan pilares o bolsones de ley muy alta en terreno muy malo.",
-        "hasta 100 % de recuperación; 10-20 t/hombre-guardia (Bunker Hill).",
-        "costo de madera y mano de obra; rara vez sirve como método principal."),
+# Consideraciones por método (cifras históricas del libro, leídas con OCR: contrastar con el original)
+CONSIDERACIONES = {
+    "Cielo abierto":
+        "Verificar si la profundidad es menor a 500 m y que el desbroce real sea menor que el de "
+        "equilibrio [(costo subterráneo - costo a cielo abierto) / costo del estéril]. Confirmar "
+        "estabilidad de taludes, botaderos, terreno superficial y permisos.",
+    "Hundimiento por bloques":
+        "Considerar este método solo si el cuerpo es masivo, grande, de baja ley y se hunde de "
+        "forma controlada. Realizar estudio de hundibilidad y fragmentación; la preparación larga "
+        "y el CAPEX alto afectan el VAN. Referencia: recuperación 80-85 %, dilución 10-15 %.",
+    "Cámaras por subnivel":
+        "Verificar que el mineral y las cajas sean competentes, la estabilidad del vacío y de los "
+        "pilares, y si habrá relleno (define secuencia y CAPEX). Permite alto ritmo sin personal "
+        "bajo techo abierto; recuperación 95-97 %, dilución 5-10 %.",
+    "Hundimiento por subniveles":
+        "Considerar este método si el cuerpo es grande y la caja se hunde, aceptando subsidencia "
+        "en superficie y preparación extensa. Evaluar la ley de corte con dilución de hasta 25 %. "
+        "Referencia: recuperación 85-88 %, 20-50 t/hombre-guardia.",
+    "Tajeo largo":
+        "Verificar que exista un manto continuo, casi horizontal (0-15°), con varios paneles "
+        "adyacentes, y revisar la cubierta del techo y la subsidencia. Considerar la inversión "
+        "alta en soporte móvil.",
+    "Cámaras y pilares":
+        "Verificar el diseño de pilares y la estabilidad del techo (riesgo de caída). Considerar "
+        "que la recuperación es baja (50-75 %) porque queda mineral en los pilares; apropiado "
+        "para mantos de potencia moderada.",
+    "Cámaras almacén":
+        "Considerar este método sabiendo que la productividad es baja (5-15 t/hombre-guardia) y "
+        "que requiere mucha mano de obra. Solo se extrae 30-40 % al inicio (capital inmovilizado) "
+        "y hay riesgo de atoros y oxidación. Apto para veta inclinada, regular y de buenas cajas.",
+    "Corte y relleno":
+        "Considerar este método sabiendo que el costo del relleno y el drenaje elevan el OPEX y "
+        "exigen mano de obra intensiva: la ley debe pagarlo. Dilución 15-30 %. Apto para cuerpos "
+        "irregulares y roca regular a mala.",
+    "Entibación con marcos":
+        "Considerar este método sabiendo que se tiene productividad muy baja (10-20 "
+        "t/hombre-guardia), alto uso de mano de obra y alto costo de madera. Rara vez sirve como "
+        "método principal; solo para pilares o bolsones de ley muy alta en terreno muy malo.",
 }
 
 
@@ -495,27 +494,15 @@ def _fondo(lienzo, doc):
 
 
 def _comentarios(y, resultados, h2, normal):
-    """Un solo comentario de decisión con las variables que más pesan."""
+    """Consideraciones de decisión de los 4 métodos viables con mayor puntaje."""
     story = [Paragraph("Comentario para la decisión", h2)]
-    viables = [p for p in resultados if not p.descartado]
+    viables = [p for p in resultados if not p.descartado][:4]
     if not viables:
         return story + [Paragraph("Ningún método es viable: revisar los datos de entrada.", normal)]
-    p = viables[0]
-    zonas = {"mineral": p.mineral, "techo": p.techo, "piso": p.piso}
-    debil = min(zonas, key=zonas.get)
-    g = getattr(y, debil)
-    orden, _, cifras, verificar = COSTOS[p.metodo]
-    ventaja = f", {p.total - viables[1].total} sobre {viables[1].metodo}" if len(viables) > 1 else ""
-    costo = f"costo {orden}.º de 8" if orden else "costo por evaluar aparte"
-    texto = (
-        f"<b>{p.metodo}</b> ({p.total} puntos{ventaja}; {costo}). "
-        f"Cuerpo {FORMA[y.forma].lower()}, potencia {y.potencia_m:g} m, buzamiento "
-        f"{y.buzamiento:g}°, leyes de distribución {DISTRIBUCION[y.distribucion].lower()}, "
-        f"techo a {y.profundidad_m:g} m. Zona crítica: {debil} "
-        f"(resistencia {RESISTENCIA[g.resistencia].lower()}, espaciamiento "
-        f"{ESPACIAMIENTO[g.espaciamiento].lower()}). Referencia: {cifras} "
-        f"<b>Adoptar solo si se confirma:</b> {verificar}")
-    return story + [Paragraph(texto, normal), Spacer(1, 6)]
+    for i, p in enumerate(viables, 1):
+        story += [Paragraph(f"<b>{i}. {p.metodo}:</b> {CONSIDERACIONES[p.metodo]}", normal),
+                  Spacer(1, 4)]
+    return story + [Spacer(1, 2)]
 
 
 def _tabla(filas, anchos):
