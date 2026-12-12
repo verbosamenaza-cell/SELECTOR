@@ -386,9 +386,10 @@ TEMA = {"theme.base": "light", "theme.primaryColor": "#6B4226",
 
 CSS = """
 <style>
-@import url('https://fonts.googleapis.com/css2?family=Source+Sans+3:wght@400;600&family=Source+Serif+4:wght@600&display=swap');
-html, body, .stApp, button, input { font-family: 'Source Sans 3', sans-serif; }
-h1, h2, h3 { font-family: 'Source Serif 4', Georgia, serif !important; color: #2E1F16; }
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap');
+html, body, .stApp, button, input { font-family: 'Inter', Arial, sans-serif; }
+h1, h2, h3 { font-family: 'Inter', Arial, sans-serif !important; font-weight: 700 !important; color: #2E1F16; letter-spacing: -0.01em; }
+[data-testid="stSidebar"] h3 { font-size: 1.05rem !important; border-bottom: 2px solid #6B4226; padding-bottom: .35rem !important; }
 h1 { font-size: 2.2rem !important; border-bottom: 3px solid #6B4226;
      padding-bottom: .8rem !important; margin-bottom: 1.5rem !important; }
 #MainMenu, [data-testid="stAppDeployButton"], footer { display: none; }
