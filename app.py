@@ -19,7 +19,6 @@ import logging
 import shutil
 import subprocess
 import tempfile
-import zipfile
 from dataclasses import astuple, dataclass
 from datetime import datetime
 from functools import lru_cache
@@ -407,6 +406,10 @@ ESTILO_PDF = {"font.family": "serif", "font.serif": ["STIXGeneral"],
               "text.color": "#141416", "axes.labelcolor": "#2B2B30",
               "axes.edgecolor": "#8A8A92", "xtick.color": "#141416", "ytick.color": "#141416"}
 
+# Figuras del informe LaTeX: Latin Modern Roman (la fuente de LaTeX); si no está, STIXGeneral
+ESTILO_LATEX = {**ESTILO_PDF, "font.serif": ["Latin Modern Roman", "STIXGeneral"],
+                "axes.unicode_minus": False}
+
 # Consideraciones por método (cifras históricas del libro, leídas con OCR: contrastar con el original)
 CONSIDERACIONES = {
     "Cielo abierto":
@@ -568,7 +571,7 @@ PREAMBULO_TEX = r"""\documentclass[11pt,a4paper]{article}
 \usepackage[utf8]{inputenc}
 \usepackage[T1]{fontenc}
 \usepackage{textcomp}
-\usepackage{mathptmx}
+\usepackage{lmodern}
 \usepackage[a4paper,left=2cm,right=2cm,top=1.8cm,bottom=1.8cm]{geometry}
 \usepackage[table]{xcolor}
 \usepackage{graphicx,booktabs,array,tabularx,eso-pic,tikz}
@@ -576,6 +579,9 @@ PREAMBULO_TEX = r"""\documentclass[11pt,a4paper]{article}
 \definecolor{texto}{HTML}{141416}
 \definecolor{rejilla}{HTML}{E2E2E6}
 \definecolor{filagris}{HTML}{F7F7F8}
+\definecolor{zmineral}{HTML}{FFF6D6}
+\definecolor{ztecho}{HTML}{E8F0FA}
+\definecolor{zpiso}{HTML}{E9F4E8}
 \AtBeginDocument{\color{texto}}
 \setlength{\parindent}{0pt}
 \setlength{\parskip}{6pt}
@@ -591,12 +597,15 @@ PREAMBULO_TEX = r"""\documentclass[11pt,a4paper]{article}
 """
 
 
-def _tabla_tex(cabecera, filas, spec):
-    lineas = [r"{\small", r"\rowcolors{2}{white}{filagris}",
+def _tabla_tex(cabecera, filas, spec, colores=None):
+    """colores: nombre de color de fondo por fila; si es None, filas alternadas."""
+    lineas = [r"{\small\setlength{\tabcolsep}{3.5pt}", "" if colores else r"\rowcolors{2}{white}{filagris}",
               r"\begin{tabularx}{\textwidth}{" + spec + "}", r"\toprule",
               r"\rowcolor{oro}" + " & ".join(r"\textbf{" + tex(h) + "}" for h in cabecera)
               + r" \\", r"\midrule"]
-    lineas += [" & ".join(tex(c) for c in fila) + r" \\" for fila in filas]
+    for i, fila in enumerate(filas):
+        fondo = r"\rowcolor{" + colores[i] + "}" if colores else ""
+        lineas.append(fondo + " & ".join(tex(c) for c in fila) + r" \\")
     lineas += [r"\bottomrule", r"\end{tabularx}", "}"]
     return "\n".join(lineas)
 
@@ -606,9 +615,9 @@ def construir_latex(y, resultados):
     viables = [p for p in resultados if not p.descartado]
     mejor = viables[0] if viables else None
     figuras = {
-        "totales.pdf": _renderizar(lambda r: grafico_totales(r, PALETA_PDF), ESTILO_PDF,
+        "totales.pdf": _renderizar(lambda r: grafico_totales(r, PALETA_PDF), ESTILO_LATEX,
                                    resultados, formato="pdf"),
-        "corte.png": _renderizar(corte_deposito, ESTILO_PDF, y, dpi=200),
+        "corte.png": _renderizar(corte_deposito, ESTILO_LATEX, y, dpi=200),
     }
 
     resumen = (r"Método con mayor puntaje: \textbf{" + tex(mejor.metodo) + "} ("
@@ -639,8 +648,10 @@ def construir_latex(y, resultados):
                   [f"{nombre}: espaciamiento entre fracturas", ESPACIAMIENTO[z.espaciamiento]],
                   [f"{nombre}: resistencia de discontinuidades",
                    DISCONTINUIDADES[z.discontinuidades]]]
+    colores = ["white"] * 5 + ["zmineral"] * 3 + ["ztecho"] * 3 + ["zpiso"] * 3
     L += [r"\seccion{Datos ingresados}",
-          _tabla_tex(["Parámetro", "Valor"], filas, r">{\raggedright\arraybackslash}p{6.5cm}X")]
+          _tabla_tex(["Parámetro", "Valor"], filas, r">{\raggedright\arraybackslash}p{6.5cm}X",
+                     colores)]
 
     rel = relativo_al_mejor(resultados)
     filas = []
@@ -683,25 +694,19 @@ def compilar_latex(codigo, figuras):
 
 @st.cache_data(show_spinner=False, max_entries=8)
 def generar_informe(c):
-    """PDF compilado con LaTeX (o ReportLab como respaldo) + zip con el código fuente."""
+    """PDF compilado con LaTeX (o ReportLab como respaldo)."""
     y = desde_clave(c)
     codigo, figuras = construir_latex(y, calcular(y))
-    paquete = BytesIO()
-    with zipfile.ZipFile(paquete, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("informe.tex", codigo)
-        for nombre, datos in figuras.items():
-            z.writestr(nombre, datos)
     pdf, error = compilar_latex(codigo, figuras)
     if pdf is not None:
-        return {"pdf": pdf, "zip": paquete.getvalue(), "motor": "LaTeX", "error": ""}
-    return {"pdf": _pdf_reportlab(y), "zip": paquete.getvalue(), "motor": "ReportLab",
-            "error": error}
+        return {"pdf": pdf, "motor": "LaTeX", "error": ""}
+    return {"pdf": _pdf_reportlab(y), "motor": "ReportLab", "error": error}
 
 
 @st.fragment
 def seccion_pdf(c):
     """Fragmento: pulsar el botón solo re-ejecuta esta función, no toda la página."""
-    if st.button("📄 Preparar informe (LaTeX)"):
+    if st.button("📄 Preparar informe"):
         with st.spinner("Compilando informe..."):
             generar_informe(c)
         st.session_state["pdf_listo"] = c
@@ -709,15 +714,9 @@ def seccion_pdf(c):
     if listo == c:
         informe = generar_informe(c)
         if informe["motor"] != "LaTeX":
-            st.warning("No se pudo compilar con LaTeX; se generó el PDF con el motor de respaldo. "
-                       "Descarga el código .tex y compílalo en Overleaf o en tu equipo. "
-                       f"Motivo: {informe['error'][-200:]}")
-        col1, col2 = st.columns(2)
-        col1.download_button("⬇️ Descargar informe PDF", data=informe["pdf"],
-                             file_name="seleccion_metodo_explotacion.pdf",
-                             mime="application/pdf")
-        col2.download_button("⬇️ Código LaTeX (.zip)", data=informe["zip"],
-                             file_name="informe_latex.zip", mime="application/zip")
+            st.warning("No se pudo compilar con LaTeX; se generó el PDF con el motor de respaldo.")
+        st.download_button("⬇️ Descargar informe PDF", data=informe["pdf"],
+                           file_name="seleccion_metodo_explotacion.pdf", mime="application/pdf")
     elif listo is not None:
         st.caption("Los datos cambiaron: vuelve a preparar el informe.")
 
