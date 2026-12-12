@@ -189,10 +189,11 @@ C_COMPONENTES = {"Geometría": "#FFD72E", "Mineral": "#C99A06",
                  "Techo": "#8C7224", "Piso": "#6E6E76"}
 
 
-def grafico_totales(resultados):
+def grafico_totales(resultados, paleta=None):
+    c_mejor, c_viable, c_desc = paleta or (C_MEJOR, C_VIABLE, C_DESCARTADO)
     datos = list(reversed(resultados))
     mejor = next((p.metodo for p in resultados if not p.descartado), None)
-    colores = [C_DESCARTADO if p.descartado else C_MEJOR if p.metodo == mejor else C_VIABLE
+    colores = [c_desc if p.descartado else c_mejor if p.metodo == mejor else c_viable
                for p in datos]
     fig, ax = plt.subplots(figsize=(9, 5))
     barras = ax.barh([p.metodo for p in datos], [p.total for p in datos], color=colores)
@@ -204,25 +205,26 @@ def grafico_totales(resultados):
     ax.set_xlabel("Puntaje total")
     ax.set_title("Idoneidad de los métodos de explotación", fontweight="bold")
     ax.spines[["top", "right"]].set_visible(False)
-    ax.legend(handles=[Patch(color=C_MEJOR, label="Más recomendado"),
-                       Patch(color=C_VIABLE, label="Viable"),
-                       Patch(color=C_DESCARTADO, label="Descartado (-49)")],
+    ax.legend(handles=[Patch(color=c_mejor, label="Más recomendado"),
+                       Patch(color=c_viable, label="Viable"),
+                       Patch(color=c_desc, label="Descartado (-49)")],
               loc="lower right", frameon=False, fontsize=8)
     ax.margins(x=0.12)
     fig.tight_layout()
     return fig
 
 
-def grafico_apilado(resultados):
+def grafico_apilado(resultados, paleta=None):
+    comp = paleta or C_COMPONENTES
     viables = [p for p in resultados if not p.descartado]
     if not viables:
         return None
     fig, ax = plt.subplots(figsize=(9, 4.5))
     base = [0] * len(viables)
-    for etiqueta, attr in zip(C_COMPONENTES, ("geometria", "mineral", "techo", "piso")):
+    for etiqueta, attr in zip(comp, ("geometria", "mineral", "techo", "piso")):
         valores = [getattr(p, attr) for p in viables]
         ax.bar([p.metodo for p in viables], valores, bottom=base, label=etiqueta,
-               color=C_COMPONENTES[etiqueta])
+               color=comp[etiqueta])
         base = [b + v for b, v in zip(base, valores)]
     ax.set_ylabel("Puntaje")
     ax.set_title("Aporte por componente (métodos viables)", fontweight="bold")
@@ -234,12 +236,76 @@ def grafico_apilado(resultados):
 
 
 # ===================== INFORME PDF =====================
-CAFE_PDF = colors.HexColor("#1C1C1F")
+OLIVA = colors.HexColor("#4B5320")
+PALETA_PDF = ("#556B2F", "#B5BD8F", "#A8503C")
+COMPONENTES_PDF = {"Geometría": "#3B4218", "Mineral": "#6B7A2A",
+                   "Techo": "#9CA862", "Piso": "#CBD1A8"}
+ESTILO_CLARO = {"text.color": "#23270F", "axes.labelcolor": "#3B4218",
+                "axes.edgecolor": "#8A9163", "xtick.color": "#23270F", "ytick.color": "#23270F"}
+
+# Orden de costo del libro (1 = menor costo). Comentarios: (orden, a favor, a vigilar)
+COSTOS = {
+    "Hundimiento por bloques": (1, "gran producción al menor costo unitario.",
+        "exige alta inversión y preparación; poco selectivo y con riesgo de dilución."),
+    "Cámaras por subnivel": (2, "alta productividad y buena seguridad.",
+        "requiere cajas y mineral competentes."),
+    "Hundimiento por subniveles": (3, "mecanizable y de buen ritmo de producción.",
+        "dilución alta y posible subsidencia en superficie."),
+    "Cámaras y pilares": (4, "flexible y de inversión moderada.",
+        "los pilares reducen la recuperación."),
+    "Cámaras almacén": (5, "sencillo para cuerpos inclinados y angostos.",
+        "el mineral queda inmovilizado hasta el vaciado."),
+    "Corte y relleno": (6, "muy selectivo, con baja dilución.",
+        "costo alto por el ciclo de relleno."),
+    "Entibación con marcos": (8, "permite trabajar en roca muy débil.",
+        "costo muy alto y baja productividad."),
+}
+
+
+def _fondo(lienzo, doc):
+    """Fondo verde olivo muy tenue con cuadrícula."""
+    ancho, alto = A4
+    lienzo.saveState()
+    lienzo.setFillColor(colors.HexColor("#F4F6EA"))
+    lienzo.rect(0, 0, ancho, alto, stroke=0, fill=1)
+    lienzo.setStrokeColor(colors.HexColor("#E0E5CC"))
+    lienzo.setLineWidth(0.5)
+    paso = 0.7 * cm
+    for i in range(int(ancho / paso) + 1):
+        lienzo.line(i * paso, 0, i * paso, alto)
+    for j in range(int(alto / paso) + 1):
+        lienzo.line(0, j * paso, ancho, j * paso)
+    lienzo.restoreState()
+
+
+def _comentarios(resultados, h2, normal):
+    story = [Paragraph("Comentarios para la decisión", h2)]
+    viables = [p for p in resultados if not p.descartado][:4]
+    for i, p in enumerate(viables, 1):
+        partes = {"geometría": p.geometria, "mineral": p.mineral,
+                  "techo": p.techo, "piso": p.piso}
+        zonas = {k: v for k, v in partes.items() if k != "geometría"}
+        debil = min(zonas, key=zonas.get)
+        texto = f"<b>{i}. {p.metodo}</b> ({p.total} puntos). "
+        if p.metodo in COSTOS:
+            orden, favor, ojo = COSTOS[p.metodo]
+            texto += (f"Orden de costo según el libro: {orden}.º de 8. "
+                      f"A favor: {favor} A vigilar: {ojo} ")
+        else:
+            texto += ("No figura en el orden de costos del libro; "
+                      "evaluar su costo por separado. ")
+        texto += f"Zona geomecánica con menor puntaje: {debil} ({zonas[debil]})."
+        story += [Paragraph(texto, normal), Spacer(1, 6)]
+    story.append(Paragraph(
+        "Siguiente paso: comparar económicamente los dos métodos más adecuados "
+        "(ritmo de producción, ley, inversión, mano de obra y ambiente). "
+        "Las ventajas y precauciones son criterios generales de referencia.", normal))
+    return story
 
 
 def _png(fig):
     buf = BytesIO()
-    fig.savefig(buf, format="png", dpi=170)
+    fig.savefig(buf, format="png", dpi=170, transparent=True)
     plt.close(fig)
     buf.seek(0)
     return buf
@@ -249,19 +315,24 @@ def _tabla(filas, anchos):
     t = Table(filas, colWidths=[a * cm for a in anchos], repeatRows=1)
     t.setStyle(TableStyle([
         ("FONTSIZE", (0, 0), (-1, -1), 8.5),
-        ("GRID", (0, 0), (-1, -1), 0.25, colors.HexColor("#D2D2D6")),
+        ("GRID", (0, 0), (-1, -1), 0.25, colors.HexColor("#C3C9A6")),
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F6F6F7")]),
-        ("BACKGROUND", (0, 0), (-1, 0), CAFE_PDF),
-        ("TEXTCOLOR", (0, 0), (-1, 0), colors.HexColor("#FFD72E")),
+        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F9FAF3")]),
+        ("BACKGROUND", (0, 0), (-1, 0), OLIVA),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
         ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold")]))
     return t
 
 
 def generar_pdf(y, resultados):
+    with plt.rc_context(ESTILO_CLARO):
+        return _construir_pdf(y, resultados)
+
+
+def _construir_pdf(y, resultados):
     estilos = getSampleStyleSheet()
-    titulo = ParagraphStyle("t", parent=estilos["Title"], textColor=CAFE_PDF, fontSize=18)
-    h2 = ParagraphStyle("h2", parent=estilos["Heading2"], textColor=CAFE_PDF)
+    titulo = ParagraphStyle("t", parent=estilos["Title"], textColor=OLIVA, fontSize=18)
+    h2 = ParagraphStyle("h2", parent=estilos["Heading2"], textColor=OLIVA)
     normal = estilos["Normal"]
     buf = BytesIO()
     doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=2 * cm, rightMargin=2 * cm,
@@ -273,7 +344,8 @@ def generar_pdf(y, resultados):
     story = [Paragraph("Selección del método de explotación minera", titulo),
              Paragraph(f"Generado el {datetime.now():%d/%m/%Y %H:%M}", normal), Spacer(1, 10),
              Paragraph("Resultado", h2), Paragraph(resumen, normal), Spacer(1, 8),
-             Image(_png(grafico_totales(resultados)), width=16 * cm, height=8.9 * cm),
+             Image(_png(grafico_totales(resultados, PALETA_PDF)), width=16 * cm, height=8.9 * cm),
+             *_comentarios(resultados, h2, normal),
              Paragraph("Datos ingresados", h2)]
 
     filas = [["Parámetro", "Valor"], ["Forma", FORMA[y.forma]], ["Potencia", POTENCIA[y.potencia]],
@@ -297,14 +369,14 @@ def generar_pdf(y, resultados):
     story += [Spacer(1, 6), Paragraph("Ranking detallado", h2),
               _tabla(filas, (0.7, 4.6, 1.3, 1.5, 1.3, 1.2, 1.3, 2.1, 2.0))]
 
-    fig2 = grafico_apilado(resultados)
+    fig2 = grafico_apilado(resultados, COMPONENTES_PDF)
     if fig2 is not None:
         story += [Spacer(1, 8), Image(_png(fig2), width=16 * cm, height=8 * cm)]
     story += [Spacer(1, 8), Paragraph(
         "Nota: el método asigna puntajes de idoneidad, no probabilidades. Un valor de -49 en "
         "cualquier cuadro descarta el método. El resultado es una guía preliminar que debe "
         "complementarse con criterio técnico y económico.", normal)]
-    doc.build(story)
+    doc.build(story, onFirstPage=_fondo, onLaterPages=_fondo)
     return buf.getvalue()
 
 
