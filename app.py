@@ -44,6 +44,9 @@ logging.getLogger("matplotlib.font_manager").setLevel(logging.ERROR)
 
 # ===================== DATOS (Cuadros 1.12 a 1.17) =====================
 EXCLUYENTE = -49  # descarta el método
+# Cambia este valor cada vez que modifiques gráficos o informe: Streamlit solo invalida la caché
+# si cambia el código de la función cacheada, no el de las funciones que ella llama.
+VERSION_CACHE = "2026-12-12.4"
 PROF_MAX_CIELO_ABIERTO = 500.0  # m: a mayor profundidad se descarta Cielo abierto
 
 FORMA = {"M": "Equidimensional o masivo", "T": "Tabular", "I": "Irregular"}
@@ -283,7 +286,7 @@ def grafico_totales(resultados, paleta=None):
 
 
 @st.cache_data(show_spinner=False, max_entries=32)
-def png_totales(c):
+def png_totales(c, version):
     return _renderizar(grafico_totales, ESTILO_PANTALLA, _calcular(c))
 
 
@@ -505,7 +508,8 @@ def _tabla(filas, anchos):
 
 
 def _imagen_pdf(constructor, ancho_cm, alto_cm, *args):
-    png = _renderizar(constructor, ESTILO_PDF, *args, dpi=150, transparent=True)
+    # Fondo blanco opaco: un PNG transparente se veía negro en el visor de PDF.
+    png = _renderizar(constructor, ESTILO_PDF, *args, dpi=150, transparent=False)
     return Image(BytesIO(png), width=ancho_cm * cm, height=alto_cm * cm)
 
 
@@ -701,7 +705,7 @@ def compilar_latex(codigo, figuras):
 
 
 @st.cache_data(show_spinner=False, max_entries=8)
-def generar_informe(c):
+def generar_informe(c, version):
     """PDF compilado con LaTeX (o ReportLab como respaldo)."""
     y = desde_clave(c)
     codigo, figuras = construir_latex(y, calcular(y))
@@ -716,11 +720,11 @@ def seccion_pdf(c):
     """Fragmento: pulsar el botón solo re-ejecuta esta función, no toda la página."""
     if st.button("📄 Preparar informe"):
         with st.spinner("Compilando informe..."):
-            generar_informe(c)
+            generar_informe(c, VERSION_CACHE)
         st.session_state["pdf_listo"] = c
     listo = st.session_state.get("pdf_listo")
     if listo == c:
-        informe = generar_informe(c)
+        informe = generar_informe(c, VERSION_CACHE)
         if informe["motor"] != "LaTeX":
             st.warning("No se pudo compilar con LaTeX; se generó el PDF con el motor de respaldo.")
         st.download_button("⬇️ Descargar informe PDF", data=informe["pdf"],
@@ -876,7 +880,7 @@ def main():
 
     if y.profundidad_m > PROF_MAX_CIELO_ABIERTO:
         st.caption(f"Cielo abierto descartado: profundidad > {PROF_MAX_CIELO_ABIERTO:g} m.")
-    st.image(png_totales(c), width="stretch")
+    st.image(png_totales(c, VERSION_CACHE), width="stretch")
 
     rel = relativo_al_mejor(resultados)
     tabla = pd.DataFrame([{
