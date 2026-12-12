@@ -245,22 +245,45 @@ ESTILO_PDF = {"font.family": ["Times New Roman", "STIXGeneral"],
               "text.color": "#141416", "axes.labelcolor": "#2B2B30",
               "axes.edgecolor": "#8A8A92", "xtick.color": "#141416", "ytick.color": "#141416"}
 
-# Orden de costo del libro (1 = menor costo). Comentarios: (orden, a favor, a vigilar)
+# Comentarios: (orden de costo del libro, elegir si, cifras clave, verificar antes de decidir)
+# Cifras históricas del libro, leídas con OCR: contrastar con el original.
 COSTOS = {
-    "Hundimiento por bloques": (1, "gran producción al menor costo unitario.",
-        "exige alta inversión y preparación; poco selectivo y con riesgo de dilución."),
-    "Cámaras por subnivel": (2, "alta productividad y buena seguridad.",
-        "requiere cajas y mineral competentes."),
-    "Hundimiento por subniveles": (3, "mecanizable y de buen ritmo de producción.",
-        "dilución alta y posible subsidencia en superficie."),
-    "Cámaras y pilares": (4, "flexible y de inversión moderada.",
-        "los pilares reducen la recuperación."),
-    "Cámaras almacén": (5, "sencillo para cuerpos inclinados y angostos.",
-        "el mineral queda inmovilizado hasta el vaciado."),
-    "Corte y relleno": (6, "muy selectivo, con baja dilución.",
-        "costo alto por el ciclo de relleno."),
-    "Entibación con marcos": (8, "permite trabajar en roca muy débil.",
-        "costo muy alto y baja productividad."),
+    "Cielo abierto": (None,
+        "el desbroce real es menor que el de equilibrio: (costo subterráneo - costo a cielo abierto) / costo del estéril.",
+        "mina Raúl: 35,3 t/hombre-guardia en tajo frente a 5,4-18,9 en subterráneo.",
+        "profundidad, taludes, botaderos, terreno superficial y permisos."),
+    "Hundimiento por bloques": (1,
+        "el cuerpo es masivo, grande, de baja ley y se hunde de forma controlada.",
+        "recuperación 80-85 %, dilución 10-15 %, 15-50 t/hombre-guardia.",
+        "estudio de hundibilidad y fragmentación; CAPEX y preparación largos afectan el VAN."),
+    "Cámaras por subnivel": (2,
+        "mineral y cajas son competentes y se busca alto ritmo sin personal bajo techo abierto.",
+        "recuperación 95-97 %, dilución 5-10 %, 15-40 t/hombre-guardia.",
+        "estabilidad del vacío, pilares y si habrá relleno (define secuencia y CAPEX)."),
+    "Hundimiento por subniveles": (3,
+        "el cuerpo es grande, la caja se hunde y se quiere mecanizar.",
+        "recuperación 85-88 %, dilución 10-15 % (hasta 25 %), 20-50 t/hombre-guardia.",
+        "ley de corte con dilución de 25 %; preparación extensa (25 %) y subsidencia."),
+    "Tajeo largo": (None,
+        "hay un manto continuo, casi horizontal (0-15°), con varios paneles adyacentes.",
+        "producción continua; inversión alta en soporte móvil.",
+        "continuidad de la capa, cubierta del techo y subsidencia."),
+    "Cámaras y pilares": (4,
+        "el cuerpo es un manto de potencia moderada con techo estable.",
+        "recuperación 50-75 %, sin relleno, 30-70 t/hombre-guardia en alta productividad.",
+        "diseño de pilares, caída de techo y valor del mineral que queda en pilares."),
+    "Cámaras almacén": (5,
+        "la veta es inclinada, regular y de buenas cajas.",
+        "US$ 7,95/t (San Rafael), recuperación 93-95 %, dilución 10-15 %, 5-15 t/hombre-guardia.",
+        "solo se extrae 30-40 % al inicio: capital inmovilizado, atoros y oxidación."),
+    "Corte y relleno": (6,
+        "la ley es alta, el cuerpo irregular y la roca regular a mala.",
+        "recuperación 93-95 %, dilución 15-30 %, 10-40 t/hombre-guardia.",
+        "costo del relleno y drenaje; que la ley pague el mayor OPEX."),
+    "Entibación con marcos": (8,
+        "quedan pilares o bolsones de ley muy alta en terreno muy malo.",
+        "hasta 100 % de recuperación; 10-20 t/hombre-guardia (Bunker Hill).",
+        "costo de madera y mano de obra; rara vez sirve como método principal."),
 }
 
 
@@ -286,24 +309,20 @@ def _comentarios(resultados, h2, normal):
     story = [Paragraph("Comentarios para la decisión", h2)]
     viables = [p for p in resultados if not p.descartado][:4]
     for i, p in enumerate(viables, 1):
-        partes = {"geometría": p.geometria, "mineral": p.mineral,
-                  "techo": p.techo, "piso": p.piso}
-        zonas = {k: v for k, v in partes.items() if k != "geometría"}
+        zonas = {"mineral": p.mineral, "techo": p.techo, "piso": p.piso}
         debil = min(zonas, key=zonas.get)
-        texto = f"<b>{i}. {p.metodo}</b> ({p.total} puntos). "
-        if p.metodo in COSTOS:
-            orden, favor, ojo = COSTOS[p.metodo]
-            texto += (f"Orden de costo según el libro: {orden}.º de 8. "
-                      f"A favor: {favor} A vigilar: {ojo} ")
-        else:
-            texto += ("No figura en el orden de costos del libro; "
-                      "evaluar su costo por separado. ")
-        texto += f"Zona geomecánica con menor puntaje: {debil} ({zonas[debil]})."
+        orden, elegir, cifras, verificar = COSTOS[p.metodo]
+        costo = f"costo {orden}.º de 8" if orden else "sin orden de costo en el libro"
+        texto = (f"<b>{i}. {p.metodo}</b> ({p.total} puntos, {costo})<br/>"
+                 f"<b>Elegir si:</b> {elegir}<br/>"
+                 f"<b>Cifras:</b> {cifras}<br/>"
+                 f"<b>Verificar:</b> {verificar} Zona más débil: {debil} ({zonas[debil]}).")
         story += [Paragraph(texto, normal), Spacer(1, 6)]
-    story.append(Paragraph(
-        "Siguiente paso: comparar económicamente los dos métodos más adecuados "
-        "(ritmo de producción, ley, inversión, mano de obra y ambiente). "
-        "Las ventajas y precauciones son criterios generales de referencia.", normal))
+    if len(viables) > 1:
+        a, b = viables[0], viables[1]
+        story.append(Paragraph(
+            f"<b>Decisión:</b> comparar VAN, dilución y ritmo de producción de "
+            f"{a.metodo} y {b.metodo} (diferencia: {a.total - b.total} puntos).", normal))
     return story
 
 
