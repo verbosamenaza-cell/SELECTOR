@@ -424,6 +424,13 @@ button:focus-visible { outline: 3px solid #FFF08A !important; outline-offset: 2p
     background: #232115; border: 1px solid #FFD72E; border-radius: 14px; }
 [data-testid="stAlertContainer"] p { color: #FFD72E; font-size: 1.1rem; }
 [data-testid="stExpander"] details { background: #1C1C1F; border-color: #2E2E32; border-radius: 14px; }
+/* Opción elegida en las listas desplegables */
+[role="listbox"] [role="option"]:hover { background: #2E2A18 !important; }
+[role="listbox"] [role="option"][aria-selected="true"] {
+    background: #FFD72E !important; font-weight: 600; }
+[role="listbox"] [role="option"][aria-selected="true"] * {
+    color: #141416 !important; background: transparent !important; }
+[role="listbox"] [role="option"][aria-selected="true"] { color: #141416 !important; }
 </style>
 """
 
