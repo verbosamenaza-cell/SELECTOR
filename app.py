@@ -1,35 +1,45 @@
 """Selección del método de explotación minera (Cuadros 1.12 a 1.20).
 
 Ejecutar:  streamlit run app.py
+Requiere Streamlit >= 1.37 (st.fragment). El tema vive en .streamlit/config.toml.
+
+Optimizaciones respecto a la versión anterior
+---------------------------------------------
+* El PDF ya no se genera en cada interacción: se prepara solo al pulsar el botón.
+* Gráficos de matplotlib con ``Figure`` (sin pyplot): no se acumulan figuras abiertas
+  y es seguro con hilos. Se renderizan a PNG y se guardan en caché.
+* Todo lo costoso se cachea con claves de tipos primitivos (tuplas), no con instancias
+  de clases definidas en el script (Streamlit lo re-ejecuta y las clases cambian).
+* El dibujo 3D ya no se muestra en pantalla; solo se dibuja en el PDF (geometría cacheada).
+* Sin ``st.rerun()`` al iniciar: el tema se mueve a config.toml.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+import logging
+from dataclasses import astuple, dataclass
 from datetime import datetime
+from functools import lru_cache
 from io import BytesIO
 
-import matplotlib
 import numpy as np
-import plotly.graph_objects as go
+import pandas as pd
+import streamlit as st
+from matplotlib import rc_context
 from matplotlib.colors import LinearSegmentedColormap
-
-matplotlib.use("Agg")
-import logging  # noqa: E402
+from matplotlib.figure import Figure
+from matplotlib.patches import Patch
+from reportlab.lib import colors
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+from reportlab.lib.units import cm
+from reportlab.platypus import (Image, Paragraph, SimpleDocTemplate, Spacer, Table,
+                                TableStyle)
 
 logging.getLogger("matplotlib.font_manager").setLevel(logging.ERROR)
-import matplotlib.pyplot as plt  # noqa: E402
-import pandas as pd  # noqa: E402
-import streamlit as st  # noqa: E402
-from matplotlib.patches import Patch  # noqa: E402
-from reportlab.lib import colors  # noqa: E402
-from reportlab.lib.pagesizes import A4  # noqa: E402
-from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet  # noqa: E402
-from reportlab.lib.units import cm  # noqa: E402
-from reportlab.platypus import (Image, Paragraph, SimpleDocTemplate, Spacer, Table,  # noqa: E402
-                                TableStyle)
 
 # ===================== DATOS (Cuadros 1.12 a 1.17) =====================
 EXCLUYENTE = -49  # descarta el método
+PROF_MAX_CIELO_ABIERTO = 500.0  # m: a mayor profundidad se descarta Cielo abierto
 
 FORMA = {"M": "Equidimensional o masivo", "T": "Tabular", "I": "Irregular"}
 POTENCIA = {"E": "Estrecha (< 10 m)", "IT": "Intermedia (10 - 30 m)",
@@ -42,6 +52,10 @@ ESPACIAMIENTO = {"MP": "Muy pequeño (> 16 fract/m)", "P": "Pequeño (10 - 16 fr
 DISCONTINUIDADES = {"P": "Pequeña (limpias, superficie suave o relleno blando)",
                     "M": "Media (limpias, superficie rugosa)",
                     "G": "Grande (rellenas, resistencia >= roca intacta)"}
+
+# Valores representativos cuando solo se elige la categoría (no se ingresa el número)
+POTENCIA_TIPICA = {"E": 5.0, "IT": 20.0, "P": 60.0, "MP": 120.0}
+BUZAMIENTO_TIPICO = {"T": 10.0, "IT": 40.0, "IN": 70.0}
 
 GEOMETRIA_COLUMNAS = {"forma": ("M", "T", "I"), "potencia": ("E", "IT", "P", "MP"),
                       "inclinacion": ("T", "IT", "IN"), "distribucion": ("U", "D", "ER")}
@@ -128,7 +142,9 @@ class Yacimiento:
     mineral: Geomecanica
     techo: Geomecanica
     piso: Geomecanica
-    profundidad_m: float | None = None
+    profundidad_m: float
+    potencia_m: float      # valor ingresado o representativo de la categoría
+    buzamiento: float      # idem, en grados
 
 
 @dataclass(frozen=True)
@@ -145,19 +161,36 @@ class Puntaje:
         return self.geometria + self.mineral + self.techo + self.piso
 
 
-def calcular(y):
+def clave(y):
+    """Tupla de tipos primitivos: sirve como clave de caché y de comparación."""
+    return astuple(y)
+
+
+def desde_clave(c):
+    return Yacimiento(*c[:4], Geomecanica(*c[4]), Geomecanica(*c[5]), Geomecanica(*c[6]), *c[7:])
+
+
+@lru_cache(maxsize=256)
+def _calcular(c):
+    y = desde_clave(c)
     resultados = []
     for metodo in METODOS:
         celdas = [GEOMETRIA[metodo][v][getattr(y, v)] for v in GEOMETRIA_COLUMNAS]
         geo, excl = sum(celdas), EXCLUYENTE in celdas
+        if metodo == "Cielo abierto" and y.profundidad_m > PROF_MAX_CIELO_ABIERTO:
+            excl = True
         zonas = []
         for zona in ("mineral", "techo", "piso"):
             g = getattr(y, zona)
-            c = [GEOMECANICA[zona][metodo][v][getattr(g, v)] for v in GEOMECANICA_COLUMNAS]
-            zonas.append(sum(c))
-            excl = excl or EXCLUYENTE in c
+            cz = [GEOMECANICA[zona][metodo][v][getattr(g, v)] for v in GEOMECANICA_COLUMNAS]
+            zonas.append(sum(cz))
+            excl = excl or EXCLUYENTE in cz
         resultados.append(Puntaje(metodo, geo, *zonas, excl))
-    return sorted(resultados, key=lambda p: (p.descartado, -p.total))
+    return tuple(sorted(resultados, key=lambda p: (p.descartado, -p.total)))
+
+
+def calcular(y):
+    return _calcular(clave(y))
 
 
 def relativo_al_mejor(resultados):
@@ -189,10 +222,29 @@ def clasificar_espaciamiento_rqd(rqd):
     return "MP" if rqd < 20 else "P" if rqd < 40 else "G" if rqd < 70 else "MG"
 
 
-# ===================== GRÁFICOS =====================
+# ===================== GRÁFICOS (Figure, sin pyplot) =====================
 C_MEJOR, C_VIABLE, C_DESCARTADO = "#FFD72E", "#6E6E76", "#E0554A"
 C_COMPONENTES = {"Geometría": "#FFD72E", "Mineral": "#C99A06",
                  "Techo": "#8C7224", "Piso": "#6E6E76"}
+
+ESTILO_PANTALLA = {"figure.facecolor": "#1C1C1F", "axes.facecolor": "#1C1C1F",
+                   "savefig.facecolor": "#1C1C1F", "text.color": "#F4F4F5",
+                   "axes.labelcolor": "#A1A1AA", "axes.edgecolor": "#3A3A40",
+                   "xtick.color": "#C4C4CA", "ytick.color": "#C4C4CA"}
+
+
+def _png(fig, dpi=130, transparent=False):
+    buf = BytesIO()
+    fig.savefig(buf, format="png", dpi=dpi, transparent=transparent)
+    return buf.getvalue()
+
+
+def _renderizar(constructor, estilo, *args, dpi=130, transparent=False):
+    """Construye y guarda la figura dentro del mismo contexto de estilo (los ticks se
+    crean de forma diferida, así que el estilo debe seguir activo al guardar)."""
+    with rc_context(estilo):
+        fig = constructor(*args)
+        return None if fig is None else _png(fig, dpi, transparent)
 
 
 def grafico_totales(resultados, paleta=None):
@@ -201,7 +253,8 @@ def grafico_totales(resultados, paleta=None):
     mejor = next((p.metodo for p in resultados if not p.descartado), None)
     colores = [c_desc if p.descartado else c_mejor if p.metodo == mejor else c_viable
                for p in datos]
-    fig, ax = plt.subplots(figsize=(9, 5))
+    fig = Figure(figsize=(9, 5))
+    ax = fig.subplots()
     barras = ax.barh([p.metodo for p in datos], [p.total for p in datos], color=colores)
     for barra, p in zip(barras, datos):
         x = p.total
@@ -213,7 +266,7 @@ def grafico_totales(resultados, paleta=None):
     ax.spines[["top", "right"]].set_visible(False)
     ax.legend(handles=[Patch(color=c_mejor, label="Más recomendado"),
                        Patch(color=c_viable, label="Viable"),
-                       Patch(color=c_desc, label="Descartado (-49)")],
+                       Patch(color=c_desc, label="Descartado")],
               loc="lower right", frameon=False, fontsize=8)
     ax.margins(x=0.12)
     fig.tight_layout()
@@ -225,19 +278,148 @@ def grafico_apilado(resultados, paleta=None):
     viables = [p for p in resultados if not p.descartado]
     if not viables:
         return None
-    fig, ax = plt.subplots(figsize=(9, 4.5))
-    base = [0] * len(viables)
+    fig = Figure(figsize=(9, 4.5))
+    ax = fig.subplots()
+    x = np.arange(len(viables))
+    base = np.zeros(len(viables))
     for etiqueta, attr in zip(comp, ("geometria", "mineral", "techo", "piso")):
-        valores = [getattr(p, attr) for p in viables]
-        ax.bar([p.metodo for p in viables], valores, bottom=base, label=etiqueta,
-               color=comp[etiqueta])
-        base = [b + v for b, v in zip(base, valores)]
+        valores = np.array([getattr(p, attr) for p in viables])
+        ax.bar(x, valores, bottom=base, label=etiqueta, color=comp[etiqueta])
+        base = base + valores
+    ax.set_xticks(x)
+    ax.set_xticklabels([p.metodo for p in viables], rotation=30, ha="right")
     ax.set_ylabel("Puntaje")
     ax.set_title("Aporte por componente (métodos viables)", fontweight="bold")
     ax.spines[["top", "right"]].set_visible(False)
     ax.legend(frameon=False, ncol=4, fontsize=8, loc="upper right")
-    plt.setp(ax.get_xticklabels(), rotation=30, ha="right")
     fig.tight_layout()
+    return fig
+
+
+@st.cache_data(show_spinner=False, max_entries=32)
+def png_totales(c):
+    return _renderizar(grafico_totales, ESTILO_PANTALLA, _calcular(c))
+
+
+@st.cache_data(show_spinner=False, max_entries=32)
+def png_apilado(c):
+    return _renderizar(grafico_apilado, ESTILO_PANTALLA, _calcular(c))
+
+
+# ===================== DEPÓSITO 3D (esquema conceptual) =====================
+@lru_cache(maxsize=32)
+def geometria_deposito(forma, distribucion, profundidad, potencia, buzamiento, n_puntos=3000):
+    """Cuerpo centrado en E=0, N=0; superficie en cota 0. Rumbo N, buzamiento al E.
+    Depende solo de 5 escalares: cambiar la geomecánica no la recalcula."""
+    este = norte = 0.0
+    masivo = forma == "M"
+    largo = max(1.5 * potencia, 120.0) if masivo else 300.0
+    ancho = largo if masivo else 250.0
+    d = np.radians(buzamiento)
+
+    def semiespesor(a, b):  # a: rumbo, b: buzamiento, ambos entre -1 y 1
+        fuerza = 0.45 if forma == "I" else 0.28  # engrosamientos y adelgazamientos
+        h = potencia / 2 * (1 + fuerza * np.sin(5 * a + 2 * b) * np.cos(3 * b - a)
+                            + 0.12 * np.sin(11 * a - 7 * b))
+        if masivo:
+            return h * np.sqrt(np.clip(1 - a**2 - b**2, 0, None))
+        return h * np.sqrt(np.clip(1 - a**8, 0, 1) * np.clip(1 - b**8, 0, 1))  # bordes en cuña
+
+    def mundo(a, b, w):
+        if masivo:  # contorno lobulado
+            t = np.arctan2(b, a)
+            ka = kb = 1 + 0.22 * np.sin(3 * t + 1) + 0.12 * np.sin(5 * t) + 0.06 * np.sin(9 * t)
+        else:  # bordes dentados, distintos en rumbo y buzamiento
+            ka = 1 + 0.12 * np.sin(3 * b + 0.5) + 0.06 * np.sin(9 * b)
+            kb = 1 + 0.18 * np.sin(4 * a + 1) + 0.07 * np.sin(11 * a)
+        amp = min(max(0.25 * potencia, 9.0), 22.0) * (1.5 if forma == "I" else 1.0)
+        w = w + amp * (np.sin(2.3 * a + 0.5) * np.cos(1.7 * b) + 0.4 * np.sin(5 * a + 3 * b))
+        v = b * ancho / 2 * kb
+        return (este + v * np.cos(d) + w * np.sin(d), norte + a * largo / 2 * ka,
+                -v * np.sin(d) + w * np.cos(d))
+
+    if masivo:  # malla polar para cerrar bien el contorno
+        r, t = np.meshgrid(np.linspace(0, 1, 25), np.linspace(0, 2 * np.pi, 49))
+        a, b = r * np.cos(t), r * np.sin(t)
+    else:
+        a, b = np.meshgrid(np.linspace(-1, 1, 40), np.linspace(-1, 1, 40))
+    cajas = [mundo(a, b, signo * semiespesor(a, b)) for signo in (1, -1)]
+
+    rng = np.random.default_rng(7)
+    pa, pb = rng.uniform(-1, 1, (2, n_puntos))
+    if masivo:
+        dentro = pa**2 + pb**2 < 1
+        pa, pb = pa[dentro], pb[dentro]
+    pw = rng.uniform(-1, 1, pa.size) * semiespesor(pa, pb)
+    px, py, pz = mundo(pa, pb, pw)
+
+    if distribucion == "U":
+        ley = 0.6 + rng.normal(0, 0.03, pa.size)
+    elif distribucion == "D":
+        ley = 1 - np.sqrt(pa**2 + pb**2) / 1.42
+    else:
+        ley = np.full(pa.size, 0.15)
+        for ca, cb in rng.uniform(-0.8, 0.8, (7, 2)):
+            ley += 0.85 * np.exp(-((pa - ca)**2 + (pb - cb)**2) / 0.02)
+    ley = np.clip(ley, 0, 1)
+
+    desfase = -profundidad - max(c[2].max() for c in cajas)
+    cajas = [(cx, cy, cz + desfase) for cx, cy, cz in cajas]
+
+    bb = np.linspace(-1, 1, 200)  # sección vertical Este-Cota por N = 0
+    cero = np.zeros_like(bb)
+    corte = []
+    for k in (1, -1):
+        x, _, z = mundo(cero, bb, k * semiespesor(cero, bb))
+        corte.append((x, z + desfase))
+
+    return cajas, (px, py, pz + desfase), ley, corte, largo, ancho
+
+
+def corte_deposito(y):
+    """Figura para el PDF: corte vertical y vista en el espacio."""
+    cajas, (px, py, pz), ley, (techo, piso), largo, ancho = geometria_deposito(
+        y.forma, y.distribucion, y.profundidad_m, y.potencia_m, y.buzamiento, 6000)
+    mapa = LinearSegmentedColormap.from_list("ley", ["#C9C9CF", "#E5B50B", "#7A4E00"])
+    fig = Figure(figsize=(10, 4.6))
+
+    ax = fig.add_subplot(1, 2, 1)
+    franja = np.abs(py) < 0.08 * largo
+    ax.scatter(px[franja], pz[franja], c=ley[franja], cmap=mapa, vmin=0, vmax=1, s=7)
+    ax.plot(*techo, color="#2B2B30", lw=1.3, label="Caja techo")
+    ax.plot(*piso, color="#2B2B30", lw=1.3, ls="--", label="Caja piso")
+    ax.axhline(0, color="#8A6D1D", lw=2)
+    xmin, xmax = min(px.min(), -100), max(px.max(), 100)
+    ax.text(xmin, 4, "Superficie (cota 0)", va="bottom", fontsize=9)
+    alto = np.argmax(techo[1])
+    xt, zt = techo[0][alto], techo[1][alto]
+    ax.annotate("", xy=(xt, zt), xytext=(xt, 0), arrowprops=dict(arrowstyle="<->", lw=0.9))
+    ax.text(xt, zt / 2, f" {y.profundidad_m:g} m", fontsize=9, va="center")
+    ax.set_xlim(xmin - 20, xmax + 20)
+    ax.set_ylim(min(pz.min(), piso[1].min()) - 20, 30)
+    ax.set_aspect("equal", adjustable="datalim")
+    ax.set_title(f"Corte Este-Oeste (N = 0): buzamiento {y.buzamiento:g}° E, "
+                 f"potencia {y.potencia_m:g} m", fontsize=10)
+    ax.set_xlabel("Este (m)")
+    ax.set_ylabel("Cota (m)")
+    ax.legend(frameon=False, fontsize=8, loc="lower left")
+
+    ax3 = fig.add_subplot(1, 2, 2, projection="3d")
+    paso = max(1, px.size // 1500)
+    pts = ax3.scatter(px[::paso], py[::paso], pz[::paso], c=ley[::paso], cmap=mapa,
+                      vmin=0, vmax=1, s=4)
+    lado = max(largo, ancho) * 0.6
+    gx, gy = np.meshgrid([-lado, lado], [-lado, lado])
+    ax3.plot_surface(gx, gy, np.zeros_like(gx), color="#E5B50B", alpha=0.18)
+    ax3.set_box_aspect((2 * lado, 2 * lado, max(-pz.min(), 0.6 * lado)))
+    ax3.view_init(elev=18, azim=-68)
+    ax3.set_title("Vista en el espacio", fontsize=10)
+    ax3.set_xlabel("Este (m)")
+    ax3.set_ylabel("Norte (m)")
+    ax3.set_zlabel("Cota (m)")
+    ax3.tick_params(labelsize=7)
+    fig.colorbar(pts, ax=ax3, shrink=0.55, pad=0.12, label="Ley relativa")
+    fig.subplots_adjust(left=0.07, right=0.95, bottom=0.12, top=0.9, wspace=0.08)
     return fig
 
 
@@ -247,7 +429,8 @@ TEXTO = colors.HexColor("#141416")
 PALETA_PDF = ("#E5B50B", "#A9A9B0", "#C0473C")
 COMPONENTES_PDF = {"Geometría": "#2B2B30", "Mineral": "#C99A06",
                    "Techo": "#F2CB3D", "Piso": "#B8B8BF"}
-ESTILO_PDF = {"font.family": ["Times New Roman", "STIXGeneral"],
+# STIXGeneral viene con matplotlib: evita buscar fuentes del sistema (lento) en cada figura
+ESTILO_PDF = {"font.family": "serif", "font.serif": ["STIXGeneral"],
               "text.color": "#141416", "axes.labelcolor": "#2B2B30",
               "axes.edgecolor": "#8A8A92", "xtick.color": "#141416", "ytick.color": "#141416"}
 
@@ -324,24 +507,15 @@ def _comentarios(y, resultados, h2, normal):
     orden, _, cifras, verificar = COSTOS[p.metodo]
     ventaja = f", {p.total - viables[1].total} sobre {viables[1].metodo}" if len(viables) > 1 else ""
     costo = f"costo {orden}.º de 8" if orden else "costo por evaluar aparte"
-    potencia, buz = dimensiones(y)
     texto = (
         f"<b>{p.metodo}</b> ({p.total} puntos{ventaja}; {costo}). "
-        f"Cuerpo {FORMA[y.forma].lower()}, potencia {potencia:g} m, buzamiento {buz:g}°, "
-        f"leyes de distribución {DISTRIBUCION[y.distribucion].lower()}, "
-        f"techo a {y.profundidad_m or 0:g} m. Zona crítica: {debil} "
+        f"Cuerpo {FORMA[y.forma].lower()}, potencia {y.potencia_m:g} m, buzamiento "
+        f"{y.buzamiento:g}°, leyes de distribución {DISTRIBUCION[y.distribucion].lower()}, "
+        f"techo a {y.profundidad_m:g} m. Zona crítica: {debil} "
         f"(resistencia {RESISTENCIA[g.resistencia].lower()}, espaciamiento "
         f"{ESPACIAMIENTO[g.espaciamiento].lower()}). Referencia: {cifras} "
         f"<b>Adoptar solo si se confirma:</b> {verificar}")
     return story + [Paragraph(texto, normal), Spacer(1, 6)]
-
-
-def _png(fig):
-    buf = BytesIO()
-    fig.savefig(buf, format="png", dpi=170, transparent=True)
-    plt.close(fig)
-    buf.seek(0)
-    return buf
 
 
 def _tabla(filas, anchos):
@@ -359,12 +533,13 @@ def _tabla(filas, anchos):
     return t
 
 
-def generar_pdf(y, resultados):
-    with plt.rc_context(ESTILO_PDF):
-        return _construir_pdf(y, resultados)
+def _imagen_pdf(constructor, ancho_cm, alto_cm, *args):
+    png = _renderizar(constructor, ESTILO_PDF, *args, dpi=150, transparent=True)
+    return Image(BytesIO(png), width=ancho_cm * cm, height=alto_cm * cm)
 
 
-def _construir_pdf(y, resultados):
+def generar_pdf(y):
+    resultados = calcular(y)
     estilos = getSampleStyleSheet()
     titulo = ParagraphStyle("t", parent=estilos["Title"], textColor=TEXTO, fontName="Times-Bold", fontSize=19)
     h2 = ParagraphStyle("h2", parent=estilos["Heading2"], textColor=TEXTO, fontName="Times-Bold")
@@ -380,9 +555,9 @@ def _construir_pdf(y, resultados):
     story = [Paragraph("Selección del método de explotación minera", titulo),
              Paragraph(f"Generado el {datetime.now():%d/%m/%Y %H:%M}", normal), Spacer(1, 10),
              Paragraph("Resultado", h2), Paragraph(resumen, normal), Spacer(1, 8),
-             Image(_png(grafico_totales(resultados, PALETA_PDF)), width=16 * cm, height=8.9 * cm),
+             _imagen_pdf(lambda r: grafico_totales(r, PALETA_PDF), 16, 8.9, resultados),
              Paragraph("Corte del depósito", h2),
-             Image(_png(corte_deposito(y)), width=17 * cm, height=7.8 * cm),
+             _imagen_pdf(corte_deposito, 17, 7.8, y),
              Paragraph("Esquema conceptual: rumbo N-S, coordenadas locales desde cero, "
                        "extensión y leyes ilustrativas.", normal),
              *_comentarios(y, resultados, h2, normal),
@@ -391,8 +566,7 @@ def _construir_pdf(y, resultados):
     filas = [["Parámetro", "Valor"], ["Forma", FORMA[y.forma]], ["Potencia", POTENCIA[y.potencia]],
              ["Inclinación", INCLINACION[y.inclinacion]],
              ["Distribución de leyes", DISTRIBUCION[y.distribucion]],
-             ["Profundidad (informativa)",
-              f"{y.profundidad_m:g} m" if y.profundidad_m is not None else "No indicada"]]
+             ["Profundidad (informativa)", f"{y.profundidad_m:g} m"]]
     for nombre, z in (("Mineral", y.mineral), ("Techo", y.techo), ("Piso", y.piso)):
         filas += [[f"{nombre}: resistencia de la roca", RESISTENCIA[z.resistencia]],
                   [f"{nombre}: espaciamiento entre fracturas", ESPACIAMIENTO[z.espaciamiento]],
@@ -409,15 +583,36 @@ def _construir_pdf(y, resultados):
     story += [Spacer(1, 6), Paragraph("Ranking detallado", h2),
               _tabla(filas, (0.7, 4.6, 1.3, 1.5, 1.3, 1.2, 1.3, 2.1, 2.0))]
 
-    fig2 = grafico_apilado(resultados, COMPONENTES_PDF)
-    if fig2 is not None:
-        story += [Spacer(1, 8), Image(_png(fig2), width=16 * cm, height=8 * cm)]
+    if any(not p.descartado for p in resultados):
+        story += [Spacer(1, 8),
+                  _imagen_pdf(lambda r: grafico_apilado(r, COMPONENTES_PDF), 16, 8, resultados)]
     story += [Spacer(1, 8), Paragraph(
         "Nota: el método asigna puntajes de idoneidad, no probabilidades. Un valor de -49 en "
-        "cualquier cuadro descarta el método. El resultado es una guía preliminar que debe "
+        "cualquier cuadro descarta el método; Cielo abierto también se descarta si la "
+        "profundidad supera 500 m. El resultado es una guía preliminar que debe "
         "complementarse con criterio técnico y económico.", normal)]
     doc.build(story, onFirstPage=_fondo, onLaterPages=_fondo)
     return buf.getvalue()
+
+
+@st.cache_data(show_spinner=False, max_entries=8)
+def pdf_bytes(c):
+    return generar_pdf(desde_clave(c))
+
+
+@st.fragment
+def seccion_pdf(c):
+    """Fragmento: pulsar el botón solo re-ejecuta esta función, no toda la página."""
+    if st.button("📄 Preparar informe PDF"):
+        with st.spinner("Generando informe..."):
+            pdf_bytes(c)
+        st.session_state["pdf_listo"] = c
+    listo = st.session_state.get("pdf_listo")
+    if listo == c:
+        st.download_button("⬇️ Descargar informe PDF", data=pdf_bytes(c),
+                           file_name="seleccion_metodo_explotacion.pdf", mime="application/pdf")
+    elif listo is not None:
+        st.caption("Los datos cambiaron: vuelve a preparar el informe.")
 
 
 # ===================== FORMULARIO =====================
@@ -427,48 +622,53 @@ def _select(label, opciones, key, index=0):
 
 def _potencia(numerico):
     if not numerico:
-        return _select("Potencia del mineral", POTENCIA, "potencia", 3)
-    m = st.number_input("Potencia del mineral (m)", min_value=0.0, value=120.0, step=1.0, key="potencia_m")
+        codigo = _select("Potencia del mineral", POTENCIA, "potencia", 3)
+        return codigo, POTENCIA_TIPICA[codigo]
+    m = st.number_input("Potencia del mineral (m)", min_value=0.0, value=120.0, step=1.0,
+                        key="potencia_m")
     codigo = clasificar_potencia(m)
     st.caption(f"Clasificación: **{POTENCIA[codigo]}**")
-    return codigo
+    return codigo, max(m, 1.0)
 
 
 def _inclinacion(numerico):
     if not numerico:
-        return _select("Inclinación", INCLINACION, "inclinacion")
-    g = st.number_input("Inclinación (°)", min_value=0.0, max_value=90.0, value=10.0, step=1.0, key="incl_g")
+        codigo = _select("Inclinación", INCLINACION, "inclinacion")
+        return codigo, BUZAMIENTO_TIPICO[codigo]
+    g = st.number_input("Inclinación (°)", min_value=0.0, max_value=90.0, value=10.0, step=1.0,
+                        key="incl_g")
     codigo = clasificar_inclinacion(g)
     st.caption(f"Clasificación: **{INCLINACION[codigo]}**")
-    return codigo
+    return codigo, g
 
 
-def _zona(nombre, clave, numerico, defecto):
+def _zona(nombre, clave_zona, numerico, defecto):
     st.markdown(f"**{nombre}**")
     if not numerico:
         return Geomecanica(
-            _select("Resistencia de la roca", RESISTENCIA, f"{clave}_res", defecto[0]),
-            _select("Espaciamiento entre fracturas", ESPACIAMIENTO, f"{clave}_esp", defecto[1]),
-            _select("Resistencia de las discontinuidades", DISCONTINUIDADES, f"{clave}_dis",
-                    defecto[2]))
+            _select("Resistencia de la roca", RESISTENCIA, f"{clave_zona}_res", defecto[0]),
+            _select("Espaciamiento entre fracturas", ESPACIAMIENTO, f"{clave_zona}_esp", defecto[1]),
+            _select("Resistencia de las discontinuidades", DISCONTINUIDADES,
+                    f"{clave_zona}_dis", defecto[2]))
     c1, c2 = st.columns(2)
     ucs = c1.number_input("Resistencia a compresión simple (MPa)", min_value=0.0,
-                          value=60.0, key=f"{clave}_ucs")
+                          value=60.0, key=f"{clave_zona}_ucs")
     pres = c2.number_input("Presión del recubrimiento (MPa)", min_value=0.01,
-                           value=4.0, key=f"{clave}_pres")
+                           value=4.0, key=f"{clave_zona}_pres")
     res = clasificar_resistencia(ucs, pres)
     base = st.radio("Espaciamiento según", ["Fracturas/m", "RQD (%)"], horizontal=True,
-                    key=f"{clave}_base")
+                    key=f"{clave_zona}_base")
     if base == "Fracturas/m":
         esp = clasificar_espaciamiento_fracturas(
-            st.number_input("Fracturas por metro", min_value=0.0, value=5.0, key=f"{clave}_fm"))
+            st.number_input("Fracturas por metro", min_value=0.0, value=5.0,
+                            key=f"{clave_zona}_fm"))
     else:
         esp = clasificar_espaciamiento_rqd(
             st.number_input("RQD (%)", min_value=0.0, max_value=100.0, value=60.0,
-                            key=f"{clave}_rqd"))
+                            key=f"{clave_zona}_rqd"))
     st.caption(f"Resistencia: **{RESISTENCIA[res]}** · Espaciamiento: **{ESPACIAMIENTO[esp]}**")
-    dis = _select("Resistencia de las discontinuidades", DISCONTINUIDADES, f"{clave}_dis",
-                  defecto[2])
+    dis = _select("Resistencia de las discontinuidades", DISCONTINUIDADES,
+                  f"{clave_zona}_dis", defecto[2])
     return Geomecanica(res, esp, dis)
 
 
@@ -479,8 +679,8 @@ def formulario():
                              help="Clasifica automáticamente según los Cuadros 1.12 y 1.13.")
         st.subheader("Geometría y distribución de leyes")
         forma = _select("Forma", FORMA, "forma", 1)
-        potencia = _potencia(numerico)
-        inclinacion = _inclinacion(numerico)
+        potencia, potencia_m = _potencia(numerico)
+        inclinacion, buzamiento = _inclinacion(numerico)
         distribucion = _select("Distribución de leyes", DISTRIBUCION, "distribucion")
         prof = st.number_input("Profundidad desde la superficie (m) - informativa",
                                min_value=0.0, value=130.0, step=10.0)
@@ -488,177 +688,11 @@ def formulario():
         mineral = _zona("Zona del mineral", "min", numerico, (1, 1, 1))
         techo = _zona("Caja techo", "tec", numerico, (2, 2, 1))
         piso = _zona("Caja piso", "pis", numerico, (1, 2, 0))
-    return Yacimiento(forma, potencia, inclinacion, distribucion, mineral, techo, piso, prof)
-
-
-# ===================== DEPÓSITO 3D (esquema conceptual) =====================
-def geometria_deposito(y, potencia, buzamiento):
-    """Cuerpo centrado en E=0, N=0; superficie en cota 0. Rumbo N, buzamiento al E."""
-    este = norte = 0.0
-    masivo = y.forma == "M"
-    largo = max(1.5 * potencia, 120.0) if masivo else 300.0
-    ancho = largo if masivo else 250.0
-    d = np.radians(buzamiento)
-
-    def semiespesor(a, b):  # a: rumbo, b: buzamiento, ambos entre -1 y 1
-        # Engrosamientos y adelgazamientos (pinch & swell)
-        fuerza = 0.45 if y.forma == "I" else 0.28
-        h = potencia / 2 * (1 + fuerza * np.sin(5 * a + 2 * b) * np.cos(3 * b - a)
-                            + 0.12 * np.sin(11 * a - 7 * b))
-        if masivo:
-            return h * np.sqrt(np.clip(1 - a**2 - b**2, 0, None))
-        return h * np.sqrt(np.clip(1 - a**8, 0, 1) * np.clip(1 - b**8, 0, 1))  # bordes en cuña
-
-    def mundo(a, b, w):
-        if masivo:  # contorno lobulado
-            t = np.arctan2(b, a)
-            ka = kb = 1 + 0.22 * np.sin(3 * t + 1) + 0.12 * np.sin(5 * t) + 0.06 * np.sin(9 * t)
-        else:  # bordes dentados, distintos en rumbo y buzamiento
-            ka = 1 + 0.12 * np.sin(3 * b + 0.5) + 0.06 * np.sin(9 * b)
-            kb = 1 + 0.18 * np.sin(4 * a + 1) + 0.07 * np.sin(11 * a)
-        # Ondulación de la estructura en rumbo y buzamiento
-        amp = min(max(0.25 * potencia, 9.0), 22.0) * (1.5 if y.forma == "I" else 1.0)
-        w = w + amp * (np.sin(2.3 * a + 0.5) * np.cos(1.7 * b) + 0.4 * np.sin(5 * a + 3 * b))
-        v = b * ancho / 2 * kb
-        return (este + v * np.cos(d) + w * np.sin(d), norte + a * largo / 2 * ka,
-                -v * np.sin(d) + w * np.cos(d))
-
-    if masivo:  # malla polar para cerrar bien el contorno
-        r, t = np.meshgrid(np.linspace(0, 1, 25), np.linspace(0, 2 * np.pi, 49))
-        a, b = r * np.cos(t), r * np.sin(t)
-    else:
-        a, b = np.meshgrid(np.linspace(-1, 1, 40), np.linspace(-1, 1, 40))
-    cajas = [mundo(a, b, signo * semiespesor(a, b)) for signo in (1, -1)]
-
-    rng = np.random.default_rng(7)
-    pa, pb = rng.uniform(-1, 1, (2, 5000))
-    if masivo:
-        dentro = pa**2 + pb**2 < 1
-        pa, pb = pa[dentro], pb[dentro]
-    pw = rng.uniform(-1, 1, pa.size) * semiespesor(pa, pb)
-    px, py, pz = mundo(pa, pb, pw)
-
-    if y.distribucion == "U":
-        ley = 0.6 + rng.normal(0, 0.03, pa.size)
-    elif y.distribucion == "D":
-        ley = 1 - np.sqrt(pa**2 + pb**2) / 1.42
-    else:
-        ley = np.full(pa.size, 0.15)
-        for ca, cb in rng.uniform(-0.8, 0.8, (7, 2)):
-            ley += 0.85 * np.exp(-((pa - ca)**2 + (pb - cb)**2) / 0.02)
-    ley = np.clip(ley, 0, 1)
-
-    desfase = -(y.profundidad_m or 0) - max(c[2].max() for c in cajas)
-    cajas = [(cx, cy, cz + desfase) for cx, cy, cz in cajas]
-
-    def corte():  # sección vertical Este-Cota por N = 0
-        b = np.linspace(-1, 1, 200)
-        cero = np.zeros_like(b)
-        lados = [mundo(cero, b, k * semiespesor(cero, b)) for k in (1, -1)]
-        return [(x, z + desfase) for x, _, z in lados]
-
-    return cajas, (px, py, pz + desfase), ley, corte(), largo, ancho
-
-
-def dimensiones(y):
-    """Potencia (m) y buzamiento (°): valor ingresado o representativo de la categoría."""
-    potencia = st.session_state.get("potencia_m") or {"E": 5, "IT": 20, "P": 60, "MP": 120}[y.potencia]
-    buz = st.session_state.get("incl_g")
-    if buz is None:
-        buz = {"T": 10, "IT": 40, "IN": 70}[y.inclinacion]
-    return potencia, buz
-
-
-def corte_deposito(y):
-    """Figura para el PDF: corte vertical y vista en el espacio."""
-    potencia, buz = dimensiones(y)
-    cajas, (px, py, pz), ley, (techo, piso), largo, ancho = geometria_deposito(y, potencia, buz)
-    mapa = LinearSegmentedColormap.from_list("ley", ["#C9C9CF", "#E5B50B", "#7A4E00"])
-    fig = plt.figure(figsize=(10, 4.6))
-
-    ax = fig.add_subplot(1, 2, 1)
-    franja = np.abs(py) < 0.08 * largo
-    ax.scatter(px[franja], pz[franja], c=ley[franja], cmap=mapa, vmin=0, vmax=1, s=7)
-    ax.plot(*techo, color="#2B2B30", lw=1.3, label="Caja techo")
-    ax.plot(*piso, color="#2B2B30", lw=1.3, ls="--", label="Caja piso")
-    ax.axhline(0, color="#8A6D1D", lw=2)
-    xmin, xmax = min(px.min(), -100), max(px.max(), 100)
-    ax.text(xmin, 4, "Superficie (cota 0)", va="bottom", fontsize=9)
-    alto = np.argmax(techo[1])
-    xt, zt = techo[0][alto], techo[1][alto]
-    ax.annotate("", xy=(xt, zt), xytext=(xt, 0), arrowprops=dict(arrowstyle="<->", lw=0.9))
-    ax.text(xt, zt / 2, f" {y.profundidad_m or 0:g} m", fontsize=9, va="center")
-    ax.set_xlim(xmin - 20, xmax + 20)
-    ax.set_ylim(min(pz.min(), piso[1].min()) - 20, 30)
-    ax.set_aspect("equal", adjustable="datalim")
-    ax.set_title(f"Corte Este-Oeste (N = 0): buzamiento {buz:g}° E, potencia {potencia:g} m",
-                 fontsize=10)
-    ax.set_xlabel("Este (m)")
-    ax.set_ylabel("Cota (m)")
-    ax.legend(frameon=False, fontsize=8, loc="lower left")
-
-    ax3 = fig.add_subplot(1, 2, 2, projection="3d")
-    paso = max(1, px.size // 1500)
-    pts = ax3.scatter(px[::paso], py[::paso], pz[::paso], c=ley[::paso], cmap=mapa,
-                      vmin=0, vmax=1, s=4)
-    lado = max(largo, ancho) * 0.6
-    gx, gy = np.meshgrid([-lado, lado], [-lado, lado])
-    ax3.plot_surface(gx, gy, np.zeros_like(gx), color="#E5B50B", alpha=0.18)
-    ax3.set_box_aspect((2 * lado, 2 * lado, max(-pz.min(), 0.6 * lado)))
-    ax3.view_init(elev=18, azim=-68)
-    ax3.set_title("Vista en el espacio", fontsize=10)
-    ax3.set_xlabel("Este (m)")
-    ax3.set_ylabel("Norte (m)")
-    ax3.set_zlabel("Cota (m)")
-    ax3.tick_params(labelsize=7)
-    fig.colorbar(pts, ax=ax3, shrink=0.55, pad=0.12, label="Ley relativa")
-    fig.subplots_adjust(left=0.07, right=0.95, bottom=0.12, top=0.9, wspace=0.08)
-    return fig
-
-
-def figura_deposito(y, potencia, buzamiento):
-    cajas, (px, py, pz), ley, _, largo, ancho = geometria_deposito(y, potencia, buzamiento)
-    fig = go.Figure(go.Scatter3d(
-        x=px, y=py, z=pz, mode="markers", name="Mineral",
-        marker=dict(size=2.5, color=ley, cmin=0, cmax=1,
-                    colorscale=[[0, "#4A4A52"], [0.5, "#C99A06"], [1, "#FFF08A"]],
-                    colorbar=dict(title="Ley relativa", thickness=12)),
-        hovertemplate="E %{x:.0f}<br>N %{y:.0f}<br>Cota %{z:.0f}<extra>Mineral</extra>"))
-    for (cx, cy, cz), nombre, color in zip(cajas, ("Contacto con techo", "Contacto con piso"),
-                                           ("#C99A06", "#8C7224")):
-        fig.add_trace(go.Surface(x=cx, y=cy, z=cz, name=nombre, opacity=0.35,
-                                 showscale=False, colorscale=[[0, color], [1, color]],
-                                 hovertemplate=f"<extra>{nombre}</extra>"))
-    lado = max(largo, ancho) * 0.75
-    gx, gy = np.meshgrid([-lado, lado], [-lado, lado])
-    fig.add_trace(go.Surface(x=gx, y=gy, z=np.zeros(gx.shape), name="Superficie",
-                             opacity=0.18, showscale=False,
-                             colorscale=[[0, "#FFD72E"], [1, "#FFD72E"]],
-                             hovertemplate="<extra>Superficie</extra>"))
-    eje = dict(gridcolor="#3A3A40", backgroundcolor="#1C1C1F", showbackground=True)
-    fig.update_layout(
-        height=560, margin=dict(l=0, r=0, t=0, b=0), paper_bgcolor="#1C1C1F",
-        font=dict(family="Figtree, Arial", color="#F4F4F5"), showlegend=False,
-        scene=dict(aspectmode="data", xaxis=dict(title="Este (m)", **eje),
-                   yaxis=dict(title="Norte (m)", **eje), zaxis=dict(title="Cota (m)", **eje),
-                   camera=dict(eye=dict(x=0.3, y=-1.8, z=0.6))))
-    return fig
-
-
-def seccion_deposito(y):
-    tipo = "Cuerpo" if y.forma != "T" else "Manto" if dimensiones(y)[1] < 20 else "Veta"
-    st.subheader(f"{tipo} (esquema conceptual)")
-    potencia, buz = dimensiones(y)
-    st.plotly_chart(figura_deposito(y, potencia, buz))
-    st.caption(f"Rumbo N-S referencial · buzamiento {buz:g}° E · potencia {potencia:g} m · "
-               f"techo a {y.profundidad_m or 0:g} m de la superficie. Extensión y leyes ilustrativas.")
+    return Yacimiento(forma, potencia, inclinacion, distribucion, mineral, techo, piso,
+                      float(prof), float(potencia_m), float(buzamiento))
 
 
 # ===================== DISEÑO =====================
-TEMA = {"theme.base": "dark", "theme.primaryColor": "#FFD72E",
-        "theme.backgroundColor": "#141416", "theme.secondaryBackgroundColor": "#1C1C1F",
-        "theme.textColor": "#F4F4F5"}
-
 CSS = """
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;700&display=swap');
@@ -699,7 +733,6 @@ button:focus-visible { outline: 3px solid #FFF08A !important; outline-offset: 2p
     background: #232115; border: 1px solid #FFD72E; border-radius: 14px; }
 [data-testid="stAlertContainer"] p { color: #FFD72E; font-size: 1.1rem; }
 [data-testid="stExpander"] details { background: #1C1C1F; border-color: #2E2E32; border-radius: 14px; }
-/* Opción elegida en las listas desplegables */
 [role="listbox"] [role="option"]:hover { background: #2E2A18 !important; }
 [role="listbox"] [role="option"][aria-selected="true"] {
     background: #FFD72E !important; font-weight: 600; }
@@ -710,51 +743,45 @@ button:focus-visible { outline: 3px solid #FFF08A !important; outline-offset: 2p
 """
 
 
-def aplicar_estilo():
-    if st.get_option("theme.primaryColor") != TEMA["theme.primaryColor"]:
-        for clave, valor in TEMA.items():
-            st._config.set_option(clave, valor)
-        st.rerun()  # el tema se aplica en la siguiente ejecución
-    st.markdown(CSS, unsafe_allow_html=True)
-    plt.rcParams.update({"figure.facecolor": "#1C1C1F", "axes.facecolor": "#1C1C1F",
-                         "savefig.facecolor": "#1C1C1F", "text.color": "#F4F4F5",
-                         "axes.labelcolor": "#A1A1AA", "axes.edgecolor": "#3A3A40",
-                         "xtick.color": "#C4C4CA", "ytick.color": "#C4C4CA"})
-
-
 # ===================== APLICACIÓN =====================
-st.set_page_config(page_title="Selección de método de explotación", page_icon="⛏️", layout="wide")
-aplicar_estilo()
-st.title("Selección del método de explotación")
+def main():
+    st.set_page_config(page_title="Selección de método de explotación", page_icon="⛏️",
+                       layout="wide")
+    st.markdown(CSS, unsafe_allow_html=True)
+    st.title("Selección del método de explotación")
 
-yacimiento = formulario()
-resultados = calcular(yacimiento)
-mejor = next((p for p in resultados if not p.descartado), None)
+    y = formulario()
+    c = clave(y)
+    resultados = calcular(y)
+    mejor = next((p for p in resultados if not p.descartado), None)
 
-if mejor:
-    st.success(f"Método más recomendado: **{mejor.metodo}** ({mejor.total} puntos)")
-else:
-    st.error("Todos los métodos fueron descartados con las características ingresadas.")
+    if mejor:
+        st.success(f"Método más recomendado: **{mejor.metodo}** ({mejor.total} puntos)")
+    else:
+        st.error("Todos los métodos fueron descartados con las características ingresadas.")
 
-st.pyplot(grafico_totales(resultados), width="stretch")
+    if y.profundidad_m > PROF_MAX_CIELO_ABIERTO:
+        st.caption(f"Cielo abierto descartado: profundidad > {PROF_MAX_CIELO_ABIERTO:g} m.")
+    st.image(png_totales(c), width="stretch")
 
-seccion_deposito(yacimiento)
+    png = png_apilado(c)
+    if png is not None:
+        with st.expander("Ver aporte por componente"):
+            st.image(png, width="stretch")
 
-fig_apilado = grafico_apilado(resultados)
-if fig_apilado is not None:
-    with st.expander("Ver aporte por componente"):
-        st.pyplot(fig_apilado, width="stretch")
+    rel = relativo_al_mejor(resultados)
+    tabla = pd.DataFrame([{
+        "Método": p.metodo, "Geometría": p.geometria, "Mineral": p.mineral, "Techo": p.techo,
+        "Piso": p.piso, "Total": p.total,
+        "% del mejor": rel[p.metodo], "Estado": "Descartado" if p.descartado else "Viable",
+    } for p in resultados])
+    tabla.index = range(1, len(tabla) + 1)
+    st.subheader("Ranking")
+    st.dataframe(tabla, width="stretch")
 
-rel = relativo_al_mejor(resultados)
-tabla = pd.DataFrame([{
-    "Método": p.metodo, "Geometría": p.geometria, "Mineral": p.mineral, "Techo": p.techo,
-    "Piso": p.piso, "Total": p.total,
-    "% del mejor": rel[p.metodo], "Estado": "Descartado" if p.descartado else "Viable",
-} for p in resultados])
-tabla.index = range(1, len(tabla) + 1)
-st.subheader("Ranking")
-st.dataframe(tabla, width="stretch")
+    seccion_pdf(c)
+    st.caption("El método entrega puntajes de idoneidad, no probabilidades.")
 
-st.download_button("📄 Exportar informe en PDF", data=generar_pdf(yacimiento, resultados),
-                   file_name="seleccion_metodo_explotacion.pdf", mime="application/pdf")
-st.caption("El método entrega puntajes de idoneidad, no probabilidades.")
+
+if __name__ == "__main__":
+    main()
