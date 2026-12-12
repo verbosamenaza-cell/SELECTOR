@@ -9,6 +9,8 @@ from datetime import datetime
 from io import BytesIO
 
 import matplotlib
+import numpy as np
+import plotly.graph_objects as go
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
@@ -414,7 +416,7 @@ def _select(label, opciones, key, index=0):
 def _potencia(numerico):
     if not numerico:
         return _select("Potencia del mineral", POTENCIA, "potencia", 3)
-    m = st.number_input("Potencia del mineral (m)", min_value=0.0, value=120.0, step=1.0)
+    m = st.number_input("Potencia del mineral (m)", min_value=0.0, value=120.0, step=1.0, key="potencia_m")
     codigo = clasificar_potencia(m)
     st.caption(f"Clasificación: **{POTENCIA[codigo]}**")
     return codigo
@@ -423,7 +425,7 @@ def _potencia(numerico):
 def _inclinacion(numerico):
     if not numerico:
         return _select("Inclinación", INCLINACION, "inclinacion")
-    g = st.number_input("Inclinación (°)", min_value=0.0, max_value=90.0, value=10.0, step=1.0)
+    g = st.number_input("Inclinación (°)", min_value=0.0, max_value=90.0, value=10.0, step=1.0, key="incl_g")
     codigo = clasificar_inclinacion(g)
     st.caption(f"Clasificación: **{INCLINACION[codigo]}**")
     return codigo
@@ -475,6 +477,95 @@ def formulario():
         techo = _zona("Caja techo", "tec", numerico, (2, 2, 1))
         piso = _zona("Caja piso", "pis", numerico, (1, 2, 0))
     return Yacimiento(forma, potencia, inclinacion, distribucion, mineral, techo, piso, prof)
+
+
+# ===================== DEPÓSITO 3D (esquema conceptual) =====================
+def figura_deposito(y, este, norte, cota, potencia, buzamiento):
+    """Cuerpo mineralizado: rumbo Norte, buzamiento al Este, leyes ilustrativas."""
+    masivo = y.forma == "M"
+    largo = max(1.5 * potencia, 120.0) if masivo else 300.0
+    ancho = largo if masivo else 250.0
+    d = np.radians(buzamiento)
+
+    def semiespesor(a, b):  # a: rumbo, b: buzamiento, ambos entre -1 y 1
+        if masivo:
+            return potencia / 2 * np.sqrt(np.clip(1 - a**2 - b**2, 0, None))
+        h = np.full(np.shape(a), potencia / 2)
+        if y.forma == "I":
+            h = h * (1 + 0.45 * np.sin(4 * a + 1) * np.cos(5 * b))
+        return h
+
+    def mundo(a, b, w):
+        v = b * ancho / 2
+        return (este + v * np.cos(d) + w * np.sin(d), norte + a * largo / 2,
+                -v * np.sin(d) + w * np.cos(d))
+
+    if masivo:  # malla polar para cerrar bien el contorno
+        r, t = np.meshgrid(np.linspace(0, 1, 25), np.linspace(0, 2 * np.pi, 49))
+        a, b = r * np.cos(t), r * np.sin(t)
+    else:
+        a, b = np.meshgrid(np.linspace(-1, 1, 40), np.linspace(-1, 1, 40))
+    cajas = [mundo(a, b, signo * semiespesor(a, b)) for signo in (1, -1)]
+
+    rng = np.random.default_rng(7)
+    pa, pb = rng.uniform(-1, 1, (2, 5000))
+    if masivo:
+        dentro = pa**2 + pb**2 < 1
+        pa, pb = pa[dentro], pb[dentro]
+    pw = rng.uniform(-1, 1, pa.size) * semiespesor(pa, pb)
+    px, py, pz = mundo(pa, pb, pw)
+
+    if y.distribucion == "U":
+        ley = 0.6 + rng.normal(0, 0.03, pa.size)
+    elif y.distribucion == "D":
+        ley = 1 - np.sqrt(pa**2 + pb**2) / 1.42
+    else:
+        ley = np.full(pa.size, 0.15)
+        for ca, cb in rng.uniform(-0.8, 0.8, (7, 2)):
+            ley += 0.85 * np.exp(-((pa - ca)**2 + (pb - cb)**2) / 0.02)
+    ley = np.clip(ley, 0, 1)
+
+    desfase = cota - (y.profundidad_m or 0) - max(c[2].max() for c in cajas)
+    fig = go.Figure(go.Scatter3d(
+        x=px, y=py, z=pz + desfase, mode="markers", name="Mineral",
+        marker=dict(size=2.5, color=ley, cmin=0, cmax=1,
+                    colorscale=[[0, "#4A4A52"], [0.5, "#C99A06"], [1, "#FFF08A"]],
+                    colorbar=dict(title="Ley relativa", thickness=12)),
+        hovertemplate="E %{x:.0f}<br>N %{y:.0f}<br>Cota %{z:.0f}<extra>Mineral</extra>"))
+    for (cx, cy, cz), nombre, color in zip(cajas, ("Caja techo", "Caja piso"),
+                                           ("#A1A1AA", "#6E6E76")):
+        fig.add_trace(go.Surface(x=cx, y=cy, z=cz + desfase, name=nombre, opacity=0.25,
+                                 showscale=False, colorscale=[[0, color], [1, color]],
+                                 hovertemplate=f"<extra>{nombre}</extra>"))
+    lado = max(largo, ancho) * 0.75
+    gx, gy = np.meshgrid([este - lado, este + lado], [norte - lado, norte + lado])
+    fig.add_trace(go.Surface(x=gx, y=gy, z=np.full(gx.shape, cota), name="Superficie",
+                             opacity=0.18, showscale=False,
+                             colorscale=[[0, "#FFD72E"], [1, "#FFD72E"]],
+                             hovertemplate="<extra>Superficie</extra>"))
+    eje = dict(gridcolor="#3A3A40", backgroundcolor="#1C1C1F", showbackground=True)
+    fig.update_layout(
+        height=560, margin=dict(l=0, r=0, t=0, b=0), paper_bgcolor="#1C1C1F",
+        font=dict(family="Figtree, Arial", color="#F4F4F5"), showlegend=False,
+        scene=dict(aspectmode="data", xaxis=dict(title="Este (m)", **eje),
+                   yaxis=dict(title="Norte (m)", **eje), zaxis=dict(title="Cota (msnm)", **eje),
+                   camera=dict(eye=dict(x=0.3, y=-1.8, z=0.6))))
+    return fig
+
+
+def seccion_deposito(y):
+    st.subheader("Depósito (esquema conceptual)")
+    c1, c2, c3 = st.columns(3)
+    este = c1.number_input("Este referencial (m)", value=10000.0, step=100.0)
+    norte = c2.number_input("Norte referencial (m)", value=20000.0, step=100.0)
+    cota = c3.number_input("Cota de superficie (msnm)", value=3500.0, step=50.0)
+    potencia = st.session_state.get("potencia_m") or {"E": 5, "IT": 20, "P": 60, "MP": 120}[y.potencia]
+    buz = st.session_state.get("incl_g")
+    if buz is None:
+        buz = {"T": 10, "IT": 40, "IN": 70}[y.inclinacion]
+    st.plotly_chart(figura_deposito(y, este, norte, cota, potencia, buz))
+    st.caption(f"Rumbo N-S referencial · buzamiento {buz:g}° E · potencia {potencia:g} m · "
+               f"techo a {y.profundidad_m or 0:g} m de la superficie. Extensión y leyes ilustrativas.")
 
 
 # ===================== DISEÑO =====================
@@ -560,6 +651,8 @@ else:
     st.error("Todos los métodos fueron descartados con las características ingresadas.")
 
 st.pyplot(grafico_totales(resultados), width="stretch")
+
+seccion_deposito(yacimiento)
 
 fig_apilado = grafico_apilado(resultados)
 if fig_apilado is not None:
