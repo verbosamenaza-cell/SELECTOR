@@ -386,9 +386,9 @@ TEMA = {"theme.base": "dark", "theme.primaryColor": "#FFD72E",
 
 CSS = """
 <style>
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap');
-html, body, .stApp, button, input { font-family: 'Inter', Arial, sans-serif; }
-h1, h2, h3 { font-family: 'Inter', Arial, sans-serif !important; font-weight: 700 !important;
+@import url('https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;700&display=swap');
+html, body, .stApp, button, input { font-family: 'Figtree', Arial, sans-serif; }
+h1, h2, h3 { font-family: 'Figtree', Arial, sans-serif !important; font-weight: 700 !important;
              color: #FFFFFF; letter-spacing: -0.01em; }
 h1 { font-size: 2.2rem !important; margin-bottom: 1.2rem !important; }
 .stApp { background: #141416; }
