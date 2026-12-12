@@ -1,4 +1,4 @@
-"""Selección del método de explotación minera (Cuadros 1.12 a 1.20) - app Streamlit en un solo archivo.
+"""Selección del método de explotación minera (Cuadros 1.12 a 1.20).
 
 Ejecutar:  streamlit run app.py
 """
@@ -14,7 +14,6 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import pandas as pd  # noqa: E402
 import streamlit as st  # noqa: E402
-from matplotlib.figure import Figure  # noqa: E402
 from matplotlib.patches import Patch  # noqa: E402
 from reportlab.lib import colors  # noqa: E402
 from reportlab.lib.pagesizes import A4  # noqa: E402
@@ -23,23 +22,13 @@ from reportlab.lib.units import cm  # noqa: E402
 from reportlab.platypus import (Image, Paragraph, SimpleDocTemplate, Spacer, Table,  # noqa: E402
                                 TableStyle)
 
+# ===================== DATOS (Cuadros 1.12 a 1.17) =====================
+EXCLUYENTE = -49  # descarta el método
 
-# ======================================================================
-# DATOS: tablas del libro
-# ======================================================================
-"""Tablas del libro (Cuadros 1.12 a 1.17). Única fuente de verdad de los puntajes.
-
-Un valor de -49 en cualquier celda descarta el metodo (criterio de exclusión).
-"""
-
-EXCLUYENTE = -49
-
-# --- Categorias (codigo -> etiqueta visible) -------------------------------
 FORMA = {"M": "Equidimensional o masivo", "T": "Tabular", "I": "Irregular"}
 POTENCIA = {"E": "Estrecha (< 10 m)", "IT": "Intermedia (10 - 30 m)",
             "P": "Potente (30 - 100 m)", "MP": "Muy potente (> 100 m)"}
-INCLINACION = {"T": "Echado (< 20°)", "IT": "Intermedio (20 - 55°)",
-               "IN": "Inclinado (> 55°)"}
+INCLINACION = {"T": "Echado (< 20°)", "IT": "Intermedio (20 - 55°)", "IN": "Inclinado (> 55°)"}
 DISTRIBUCION = {"U": "Uniforme", "D": "Gradual o diseminado", "ER": "Errático"}
 RESISTENCIA = {"P": "Pequeña (< 8)", "M": "Media (8 - 15)", "A": "Alta (> 15)"}
 ESPACIAMIENTO = {"MP": "Muy pequeño (> 16 fract/m)", "P": "Pequeño (10 - 16 fract/m)",
@@ -48,20 +37,12 @@ DISCONTINUIDADES = {"P": "Pequeña (limpias, superficie suave o relleno blando)"
                     "M": "Media (limpias, superficie rugosa)",
                     "G": "Grande (rellenas, resistencia >= roca intacta)"}
 
-# --- Orden de columnas de cada cuadro --------------------------------------
-GEOMETRIA_COLUMNAS = {
-    "forma": ("M", "T", "I"),
-    "potencia": ("E", "IT", "P", "MP"),
-    "inclinacion": ("T", "IT", "IN"),
-    "distribucion": ("U", "D", "ER"),
-}
-GEOMECANICA_COLUMNAS = {
-    "resistencia": ("P", "M", "A"),
-    "espaciamiento": ("MP", "P", "G", "MG"),
-    "discontinuidades": ("P", "M", "G"),
-}
+GEOMETRIA_COLUMNAS = {"forma": ("M", "T", "I"), "potencia": ("E", "IT", "P", "MP"),
+                      "inclinacion": ("T", "IT", "IN"), "distribucion": ("U", "D", "ER")}
+GEOMECANICA_COLUMNAS = {"resistencia": ("P", "M", "A"), "espaciamiento": ("MP", "P", "G", "MG"),
+                        "discontinuidades": ("P", "M", "G")}
 
-# --- Cuadro 1.14: forma(3) | potencia(4) | inclinacion(3) | distribucion(3) -
+# Cuadro 1.14: forma(3) | potencia(4) | inclinacion(3) | distribucion(3)
 _GEOMETRIA = {
     "Cielo abierto":              (3, 2, 3,   2, 3, 4, 4,    3, 3, 4,   3, 3, 3),
     "Hundimiento por bloques":    (4, 2, 0,   -49, 0, 2, 4,  3, 2, 4,   4, 2, 0),
@@ -73,9 +54,7 @@ _GEOMETRIA = {
     "Corte y relleno":            (0, 4, 2,   4, 4, 0, 0,    0, 3, 4,   3, 3, 3),
     "Entibación con marcos":      (0, 2, 4,   4, 4, 1, 1,    2, 3, 3,   3, 3, 3),
 }
-
-# --- Cuadros 1.15 (mineral), 1.16 (techo), 1.17 (piso) ---------------------
-# resistencia(3) | espaciamiento(4) | discontinuidades(3)
+# Cuadros 1.15 a 1.17: resistencia(3) | espaciamiento(4) | discontinuidades(3)
 _MINERAL = {
     "Cielo abierto":              (3, 4, 4,   2, 3, 4, 4,    2, 3, 4),
     "Hundimiento por bloques":    (4, 1, 1,   4, 4, 3, 0,    4, 3, 0),
@@ -95,7 +74,7 @@ _TECHO = {
     "Tajeo largo":                (4, 2, 0,   4, 4, 3, 0,    4, 2, 0),
     "Cámaras y pilares":          (0, 3, 4,   0, 1, 2, 4,    0, 2, 4),
     "Cámaras almacén":            (4, 2, 1,   4, 4, 3, 0,    4, 2, 0),
-    "Corte y relleno":            (3, 2, 2,   3, 3, 2, 2,    4, 3, 2),  # ajustado a Cuadro 1.20
+    "Corte y relleno":            (3, 2, 2,   3, 3, 2, 2,    4, 3, 2),
     "Entibación con marcos":      (3, 2, 2,   3, 3, 2, 2,    4, 3, 2),
 }
 _PISO = {
@@ -106,62 +85,48 @@ _PISO = {
     "Tajeo largo":                (2, 3, 3,   1, 2, 4, 3,    1, 3, 3),
     "Cámaras y pilares":          (0, 2, 4,   0, 1, 3, 3,    0, 3, 3),
     "Cámaras almacén":            (2, 3, 3,   2, 3, 3, 2,    2, 2, 3),
-    "Corte y relleno":            (4, 2, 2,   4, 4, 2, 2,    4, 4, 2),  # ajustado a Cuadro 1.20
+    "Corte y relleno":            (4, 2, 2,   4, 4, 2, 2,    4, 4, 2),
     "Entibación con marcos":      (4, 2, 2,   4, 4, 2, 2,    4, 4, 2),
 }
-
-METODOS = tuple(_GEOMETRIA)  # orden de presentacion
-_MINERAL_KEYS = _MINERAL, _TECHO, _PISO
+METODOS = tuple(_GEOMETRIA)
 
 
-def _split(row: tuple, columnas: dict[str, tuple[str, ...]]) -> dict[str, dict[str, int]]:
-    """Reparte una fila plana en {variable: {codigo: puntaje}}."""
+def _split(row, columnas):
     out, i = {}, 0
     for variable, codigos in columnas.items():
         out[variable] = dict(zip(codigos, row[i:i + len(codigos)]))
         i += len(codigos)
-    assert i == len(row), "Fila con numero de columnas incorrecto"
+    assert i == len(row), "Fila con número de columnas incorrecto"
     return out
 
 
 GEOMETRIA = {m: _split(r, GEOMETRIA_COLUMNAS) for m, r in _GEOMETRIA.items()}
-GEOMECANICA = {
-    zona: {m: _split(r, GEOMECANICA_COLUMNAS) for m, r in tabla.items()}
-    for zona, tabla in zip(("mineral", "techo", "piso"), _MINERAL_KEYS)
-}
+GEOMECANICA = {zona: {m: _split(r, GEOMECANICA_COLUMNAS) for m, r in tabla.items()}
+               for zona, tabla in zip(("mineral", "techo", "piso"), (_MINERAL, _TECHO, _PISO))}
 
 
-# ======================================================================
-# MODELOS
-# ======================================================================
-"""Modelos de datos (entradas y resultados) del metodo de seleccion."""
-
-
-
+# ===================== MODELOS Y CÁLCULO =====================
 @dataclass(frozen=True)
 class Geomecanica:
-    """Clasificacion geomecanica de una zona (mineral, techo o piso)."""
-    resistencia: str        # P | M | A
-    espaciamiento: str      # MP | P | G | MG
-    discontinuidades: str   # P | M | G
+    resistencia: str
+    espaciamiento: str
+    discontinuidades: str
 
 
 @dataclass(frozen=True)
 class Yacimiento:
-    """Entradas completas del metodo."""
-    forma: str              # M | T | I
-    potencia: str           # E | IT | P | MP
-    inclinacion: str        # T | IT | IN
-    distribucion: str       # U | D | ER
+    forma: str
+    potencia: str
+    inclinacion: str
+    distribucion: str
     mineral: Geomecanica
     techo: Geomecanica
     piso: Geomecanica
-    profundidad_m: float | None = None  # informativo, no puntua
+    profundidad_m: float | None = None
 
 
 @dataclass(frozen=True)
 class Puntaje:
-    """Puntaje desglosado de un metodo de explotacion."""
     metodo: str
     geometria: int
     mineral: int
@@ -170,124 +135,62 @@ class Puntaje:
     descartado: bool
 
     @property
-    def total(self) -> int:
+    def total(self):
         return self.geometria + self.mineral + self.techo + self.piso
 
 
-# ======================================================================
-# MOTOR DE CÁLCULO
-# ======================================================================
-"""Motor de calculo: puntua y ordena los metodos de explotacion."""
-
-
-_GEOM_VARS = ("forma", "potencia", "inclinacion", "distribucion")
-_ZONAS = ("mineral", "techo", "piso")
-
-
-def _puntaje_geometria(metodo: str, y: Yacimiento) -> tuple[int, bool]:
-    celdas = [GEOMETRIA[metodo][v][getattr(y, v)] for v in _GEOM_VARS]
-    return sum(celdas), EXCLUYENTE in celdas
-
-
-def _puntaje_zona(metodo: str, zona: str, g: Geomecanica) -> tuple[int, bool]:
-    tabla = GEOMECANICA[zona][metodo]
-    celdas = [tabla["resistencia"][g.resistencia],
-              tabla["espaciamiento"][g.espaciamiento],
-              tabla["discontinuidades"][g.discontinuidades]]
-    return sum(celdas), EXCLUYENTE in celdas
-
-
-def calcular(y: Yacimiento) -> list[Puntaje]:
-    """Devuelve los puntajes de todos los metodos, ordenados de mejor a peor.
-
-    Los metodos descartados (alguna celda = -49) quedan al final.
-    """
+def calcular(y):
     resultados = []
     for metodo in METODOS:
-        geo, excl = _puntaje_geometria(metodo, y)
-        zonas = {}
-        for zona in _ZONAS:
-            zonas[zona], e = _puntaje_zona(metodo, zona, getattr(y, zona))
-            excl = excl or e
-        resultados.append(Puntaje(metodo, geo, zonas["mineral"], zonas["techo"],
-                                  zonas["piso"], excl))
+        celdas = [GEOMETRIA[metodo][v][getattr(y, v)] for v in GEOMETRIA_COLUMNAS]
+        geo, excl = sum(celdas), EXCLUYENTE in celdas
+        zonas = []
+        for zona in ("mineral", "techo", "piso"):
+            g = getattr(y, zona)
+            c = [GEOMECANICA[zona][metodo][v][getattr(g, v)] for v in GEOMECANICA_COLUMNAS]
+            zonas.append(sum(c))
+            excl = excl or EXCLUYENTE in c
+        resultados.append(Puntaje(metodo, geo, *zonas, excl))
     return sorted(resultados, key=lambda p: (p.descartado, -p.total))
 
 
-def relativo_al_mejor(resultados: list[Puntaje]) -> dict[str, float | None]:
-    """Puntaje como % del mejor metodo viable (None si esta descartado)."""
-    viables = [p.total for p in resultados if not p.descartado]
-    mejor = max(viables, default=0)
-    return {p.metodo: (round(100 * p.total / mejor, 1) if not p.descartado and mejor > 0 else None)
+def relativo_al_mejor(resultados):
+    mejor = max((p.total for p in resultados if not p.descartado), default=0)
+    return {p.metodo: round(100 * p.total / mejor, 1) if not p.descartado and mejor > 0 else None
             for p in resultados}
 
 
-# ======================================================================
-# CLASIFICADORES (Cuadros 1.12 y 1.13)
-# ======================================================================
-"""Clasificacion automatica de valores numericos (Cuadros 1.12 y 1.13)."""
+def clasificar_potencia(m):
+    return "E" if m < 10 else "IT" if m <= 30 else "P" if m <= 100 else "MP"
 
 
-def clasificar_potencia(metros: float) -> str:
-    if metros < 10:
-        return "E"
-    if metros <= 30:
-        return "IT"
-    if metros <= 100:
-        return "P"
-    return "MP"
+def clasificar_inclinacion(g):
+    return "T" if g < 20 else "IT" if g <= 55 else "IN"
 
 
-def clasificar_inclinacion(grados: float) -> str:
-    if grados < 20:
-        return "T"
-    if grados <= 55:
-        return "IT"
-    return "IN"
-
-
-def clasificar_resistencia(ucs_mpa: float, presion_recubrimiento_mpa: float) -> str:
-    """Razon resistencia a compresion simple / presion del recubrimiento."""
-    if presion_recubrimiento_mpa <= 0:
+def clasificar_resistencia(ucs, presion):
+    if presion <= 0:
         raise ValueError("La presión del recubrimiento debe ser mayor que cero.")
-    razon = ucs_mpa / presion_recubrimiento_mpa
-    if razon < 8:
-        return "P"
-    return "M" if razon <= 15 else "A"
+    razon = ucs / presion
+    return "P" if razon < 8 else "M" if razon <= 15 else "A"
 
 
-def clasificar_espaciamiento_fracturas(fracturas_por_metro: float) -> str:
-    if fracturas_por_metro > 16:
-        return "MP"
-    if fracturas_por_metro >= 10:
-        return "P"
-    return "G" if fracturas_por_metro >= 3 else "MG"
+def clasificar_espaciamiento_fracturas(f):
+    return "MP" if f > 16 else "P" if f >= 10 else "G" if f >= 3 else "MG"
 
 
-def clasificar_espaciamiento_rqd(rqd: float) -> str:
-    if rqd < 20:
-        return "MP"
-    if rqd < 40:
-        return "P"
-    return "G" if rqd < 70 else "MG"
+def clasificar_espaciamiento_rqd(rqd):
+    return "MP" if rqd < 20 else "P" if rqd < 40 else "G" if rqd < 70 else "MG"
 
 
-# ======================================================================
-# GRÁFICOS
-# ======================================================================
-"""Graficos de barras (matplotlib) reutilizados por la app y el PDF."""
+# ===================== GRÁFICOS =====================
+C_MEJOR, C_VIABLE, C_DESCARTADO = "#6B4226", "#C4A887", "#9B3B2E"
+C_COMPONENTES = {"Geometría": "#3E2A1D", "Mineral": "#7A4E2D",
+                 "Techo": "#B8926A", "Piso": "#DCCBB5"}
 
 
-
-
-C_MEJOR, C_VIABLE, C_DESCARTADO = "#1B7F4C", "#5B7C99", "#C0392B"
-C_COMPONENTES = {"Geometría": "#34495E", "Mineral": "#2E86C1",
-                 "Techo": "#F39C12", "Piso": "#8E6E53"}
-
-
-def grafico_totales(resultados: list[Puntaje]) -> Figure:
-    """Barras horizontales con el puntaje total; mejor en verde, descartados en rojo."""
-    datos = list(reversed(resultados))  # el mejor queda arriba
+def grafico_totales(resultados):
+    datos = list(reversed(resultados))
     mejor = next((p.metodo for p in resultados if not p.descartado), None)
     colores = [C_DESCARTADO if p.descartado else C_MEJOR if p.metodo == mejor else C_VIABLE
                for p in datos]
@@ -297,7 +200,7 @@ def grafico_totales(resultados: list[Puntaje]) -> Figure:
         x = p.total
         ax.text(x + (1 if x >= 0 else -1), barra.get_y() + barra.get_height() / 2,
                 str(x), va="center", ha="left" if x >= 0 else "right", fontsize=9)
-    ax.axvline(0, color="#444", linewidth=0.8)
+    ax.axvline(0, color="#4A382C", linewidth=0.8)
     ax.set_xlabel("Puntaje total")
     ax.set_title("Idoneidad de los métodos de explotación", fontweight="bold")
     ax.spines[["top", "right"]].set_visible(False)
@@ -310,18 +213,16 @@ def grafico_totales(resultados: list[Puntaje]) -> Figure:
     return fig
 
 
-def grafico_apilado(resultados: list[Puntaje]) -> Figure | None:
-    """Aporte de cada componente al puntaje de los metodos viables."""
+def grafico_apilado(resultados):
     viables = [p for p in resultados if not p.descartado]
     if not viables:
         return None
     fig, ax = plt.subplots(figsize=(9, 4.5))
     base = [0] * len(viables)
-    nombres = [p.metodo for p in viables]
-    for etiqueta, attr in (("Geometría", "geometria"), ("Mineral", "mineral"),
-                           ("Techo", "techo"), ("Piso", "piso")):
+    for etiqueta, attr in zip(C_COMPONENTES, ("geometria", "mineral", "techo", "piso")):
         valores = [getattr(p, attr) for p in viables]
-        ax.bar(nombres, valores, bottom=base, label=etiqueta, color=C_COMPONENTES[etiqueta])
+        ax.bar([p.metodo for p in viables], valores, bottom=base, label=etiqueta,
+               color=C_COMPONENTES[etiqueta])
         base = [b + v for b, v in zip(base, valores)]
     ax.set_ylabel("Puntaje")
     ax.set_title("Aporte por componente (métodos viables)", fontweight="bold")
@@ -332,73 +233,60 @@ def grafico_apilado(resultados: list[Puntaje]) -> Figure | None:
     return fig
 
 
-# ======================================================================
-# INFORME PDF
-# ======================================================================
-"""Generacion del informe PDF (reportlab)."""
+# ===================== INFORME PDF =====================
+CAFE_PDF = colors.HexColor("#4A2E1C")
 
 
-
-
-
-AZUL = colors.HexColor("#1F3A5F")
-
-
-def _png(fig) -> BytesIO:
+def _png(fig):
     buf = BytesIO()
     fig.savefig(buf, format="png", dpi=170)
+    plt.close(fig)
     buf.seek(0)
     return buf
 
 
-def _tabla(filas: list[list], anchos: list[float], cabecera: bool = True) -> Table:
-    t = Table(filas, colWidths=anchos, repeatRows=1 if cabecera else 0)
-    estilo = [("FONTSIZE", (0, 0), (-1, -1), 8.5),
-              ("GRID", (0, 0), (-1, -1), 0.25, colors.HexColor("#B0B7C0")),
-              ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-              ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F3F5F8")])]
-    if cabecera:
-        estilo += [("BACKGROUND", (0, 0), (-1, 0), AZUL),
-                   ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-                   ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold")]
-    t.setStyle(TableStyle(estilo))
+def _tabla(filas, anchos):
+    t = Table(filas, colWidths=[a * cm for a in anchos], repeatRows=1)
+    t.setStyle(TableStyle([
+        ("FONTSIZE", (0, 0), (-1, -1), 8.5),
+        ("GRID", (0, 0), (-1, -1), 0.25, colors.HexColor("#D5C4B2")),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F5EFE8")]),
+        ("BACKGROUND", (0, 0), (-1, 0), CAFE_PDF),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold")]))
     return t
 
 
-def generar_pdf(y: Yacimiento, resultados: list[Puntaje]) -> bytes:
-    """Construye el informe y devuelve los bytes del PDF."""
+def generar_pdf(y, resultados):
     estilos = getSampleStyleSheet()
-    titulo = ParagraphStyle("t", parent=estilos["Title"], textColor=AZUL, fontSize=18)
-    h2 = ParagraphStyle("h2", parent=estilos["Heading2"], textColor=AZUL)
+    titulo = ParagraphStyle("t", parent=estilos["Title"], textColor=CAFE_PDF, fontSize=18)
+    h2 = ParagraphStyle("h2", parent=estilos["Heading2"], textColor=CAFE_PDF)
     normal = estilos["Normal"]
-
     buf = BytesIO()
     doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=2 * cm, rightMargin=2 * cm,
                             topMargin=1.8 * cm, bottomMargin=1.8 * cm,
                             title="Selección del método de explotación")
     mejor = next((p for p in resultados if not p.descartado), None)
-    story = [Paragraph("Selección del método de explotación minera", titulo),
-             Paragraph(f"Generado el {datetime.now():%d/%m/%Y %H:%M}", normal), Spacer(1, 10)]
-
     resumen = (f"Método con mayor puntaje: <b>{mejor.metodo}</b> ({mejor.total} puntos)."
                if mejor else "Todos los métodos fueron descartados con las características ingresadas.")
-    story += [Paragraph("Resultado", h2), Paragraph(resumen, normal), Spacer(1, 8),
-              Image(_png(grafico_totales(resultados)), width=16 * cm, height=8.9 * cm)]
+    story = [Paragraph("Selección del método de explotación minera", titulo),
+             Paragraph(f"Generado el {datetime.now():%d/%m/%Y %H:%M}", normal), Spacer(1, 10),
+             Paragraph("Resultado", h2), Paragraph(resumen, normal), Spacer(1, 8),
+             Image(_png(grafico_totales(resultados)), width=16 * cm, height=8.9 * cm),
+             Paragraph("Datos ingresados", h2)]
 
-    story += [Paragraph("Datos ingresados", h2)]
-    g = lambda d, k: d[k]  # noqa: E731
-    filas = [["Parámetro", "Valor"],
-             ["Forma", g(FORMA, y.forma)], ["Potencia", g(POTENCIA, y.potencia)],
-             ["Inclinación", g(INCLINACION, y.inclinacion)],
-             ["Distribución de leyes", g(DISTRIBUCION, y.distribucion)],
+    filas = [["Parámetro", "Valor"], ["Forma", FORMA[y.forma]], ["Potencia", POTENCIA[y.potencia]],
+             ["Inclinación", INCLINACION[y.inclinacion]],
+             ["Distribución de leyes", DISTRIBUCION[y.distribucion]],
              ["Profundidad (informativa)",
               f"{y.profundidad_m:g} m" if y.profundidad_m is not None else "No indicada"]]
     for nombre, z in (("Mineral", y.mineral), ("Techo", y.techo), ("Piso", y.piso)):
-        filas.append([f"{nombre}: resistencia de la roca", g(RESISTENCIA, z.resistencia)])
-        filas.append([f"{nombre}: espaciamiento entre fracturas", g(ESPACIAMIENTO, z.espaciamiento)])
-        filas.append([f"{nombre}: resistencia de discontinuidades",
-                      g(DISCONTINUIDADES, z.discontinuidades)])
-    story += [_tabla(filas, [6.5 * cm, 10.5 * cm])]
+        filas += [[f"{nombre}: resistencia de la roca", RESISTENCIA[z.resistencia]],
+                  [f"{nombre}: espaciamiento entre fracturas", ESPACIAMIENTO[z.espaciamiento]],
+                  [f"{nombre}: resistencia de discontinuidades",
+                   DISCONTINUIDADES[z.discontinuidades]]]
+    story.append(_tabla(filas, (6.5, 10.5)))
 
     rel = relativo_al_mejor(resultados)
     filas = [["#", "Método", "Geom.", "Mineral", "Techo", "Piso", "Total", "% del mejor", "Estado"]]
@@ -407,12 +295,11 @@ def generar_pdf(y: Yacimiento, resultados: list[Puntaje]) -> bytes:
         filas.append([i, p.metodo, p.geometria, p.mineral, p.techo, p.piso, p.total, pct,
                       "Descartado" if p.descartado else "Viable"])
     story += [Spacer(1, 6), Paragraph("Ranking detallado", h2),
-              _tabla(filas, [w * cm for w in (0.7, 4.6, 1.3, 1.5, 1.3, 1.2, 1.3, 2.1, 2.0)])]
+              _tabla(filas, (0.7, 4.6, 1.3, 1.5, 1.3, 1.2, 1.3, 2.1, 2.0))]
 
     fig2 = grafico_apilado(resultados)
     if fig2 is not None:
         story += [Spacer(1, 8), Image(_png(fig2), width=16 * cm, height=8 * cm)]
-
     story += [Spacer(1, 8), Paragraph(
         "Nota: el método asigna puntajes de idoneidad, no probabilidades. Un valor de -49 en "
         "cualquier cuadro descarta el método. El resultado es una guía preliminar que debe "
@@ -421,20 +308,12 @@ def generar_pdf(y: Yacimiento, resultados: list[Puntaje]) -> bytes:
     return buf.getvalue()
 
 
-# ======================================================================
-# FORMULARIO
-# ======================================================================
-"""Widgets de entrada de Streamlit. Devuelve un Yacimiento listo para calcular."""
+# ===================== FORMULARIO =====================
+def _select(label, opciones, key, index=0):
+    return st.selectbox(label, list(opciones), index=index, format_func=opciones.get, key=key)
 
 
-
-
-def _select(label: str, opciones: dict[str, str], key: str, index: int = 0) -> str:
-    codigos = list(opciones)
-    return st.selectbox(label, codigos, index=index, format_func=opciones.get, key=key)
-
-
-def _potencia(numerico: bool) -> str:
+def _potencia(numerico):
     if not numerico:
         return _select("Potencia del mineral", POTENCIA, "potencia", 3)
     m = st.number_input("Potencia del mineral (m)", min_value=0.0, value=120.0, step=1.0)
@@ -443,7 +322,7 @@ def _potencia(numerico: bool) -> str:
     return codigo
 
 
-def _inclinacion(numerico: bool) -> str:
+def _inclinacion(numerico):
     if not numerico:
         return _select("Inclinación", INCLINACION, "inclinacion")
     g = st.number_input("Inclinación (°)", min_value=0.0, max_value=90.0, value=10.0, step=1.0)
@@ -452,7 +331,7 @@ def _inclinacion(numerico: bool) -> str:
     return codigo
 
 
-def _zona(nombre: str, clave: str, numerico: bool, defecto: tuple[int, int, int]) -> Geomecanica:
+def _zona(nombre, clave, numerico, defecto):
     st.markdown(f"**{nombre}**")
     if not numerico:
         return Geomecanica(
@@ -481,8 +360,7 @@ def _zona(nombre: str, clave: str, numerico: bool, defecto: tuple[int, int, int]
     return Geomecanica(res, esp, dis)
 
 
-def formulario() -> Yacimiento:
-    """Renderiza el formulario en la barra lateral y devuelve las entradas."""
+def formulario():
     with st.sidebar:
         st.header("Datos del yacimiento")
         numerico = st.toggle("Ingresar valores numéricos", value=False,
@@ -501,13 +379,61 @@ def formulario() -> Yacimiento:
     return Yacimiento(forma, potencia, inclinacion, distribucion, mineral, techo, piso, prof)
 
 
-# ======================================================================
-# APLICACIÓN
-# ======================================================================
+# ===================== DISEÑO =====================
+TEMA = {"theme.base": "light", "theme.primaryColor": "#6B4226",
+        "theme.backgroundColor": "#FBF9F6", "theme.secondaryBackgroundColor": "#F1EAE2",
+        "theme.textColor": "#2E1F16"}
+
+CSS = """
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Source+Sans+3:wght@400;600&family=Source+Serif+4:wght@600&display=swap');
+html, body, .stApp, button, input { font-family: 'Source Sans 3', sans-serif; }
+h1, h2, h3 { font-family: 'Source Serif 4', Georgia, serif !important; color: #2E1F16; }
+h1 { font-size: 2.2rem !important; border-bottom: 3px solid #6B4226;
+     padding-bottom: .8rem !important; margin-bottom: 1.5rem !important; }
+#MainMenu, [data-testid="stAppDeployButton"], footer { display: none; }
+.block-container { max-width: 1080px; padding-top: 3.5rem; }
+[data-testid="stSidebar"] { background: #F1EAE2; border-right: 1px solid #D5C4B2; }
+[data-testid="stSelectbox"] div[data-baseweb="select"] > div,
+[data-testid="stSelectbox"] [role="group"],
+[data-testid="stNumberInputContainer"] {
+    background: #FFF !important; border: 1.5px solid #8A5A36 !important;
+    border-radius: 6px !important; box-shadow: 0 2px 0 #D5C4B2; }
+[data-testid="stSelectbox"] svg { color: #6B4226; fill: #6B4226; }
+[data-testid="stNumberInput"] button { background: #6B4226; color: #FFF; border-radius: 0; }
+[data-testid="stNumberInput"] button:hover { background: #2E1F16; color: #FFF; }
+[data-testid="stRadio"] [role="radiogroup"] label {
+    background: #FFF; border: 1.5px solid #8A5A36; border-radius: 6px; padding: .3rem .7rem; }
+[data-testid="stDownloadButton"] button {
+    background: #6B4226; border: 0; border-radius: 6px; padding: .65rem 1.6rem; }
+[data-testid="stDownloadButton"] button, [data-testid="stDownloadButton"] button p {
+    color: #FFF; font-weight: 600; }
+[data-testid="stDownloadButton"] button:hover { background: #2E1F16; }
+button:focus-visible { outline: 3px solid #B8926A !important; outline-offset: 2px; }
+[data-testid="stAlertContainer"] {
+    background: #FFF; border: 1px solid #D5C4B2; border-left: 6px solid #6B4226;
+    border-radius: 4px; }
+[data-testid="stAlertContainer"] p { color: #2E1F16; font-size: 1.1rem; }
+[data-testid="stExpander"] details { background: #FFF; border-color: #D5C4B2; }
+</style>
+"""
+
+
+def aplicar_estilo():
+    if st.get_option("theme.primaryColor") != TEMA["theme.primaryColor"]:
+        for clave, valor in TEMA.items():
+            st._config.set_option(clave, valor)
+        st.rerun()  # el tema se aplica en la siguiente ejecución
+    st.markdown(CSS, unsafe_allow_html=True)
+    plt.rcParams.update({"text.color": "#2E1F16", "axes.labelcolor": "#2E1F16",
+                         "axes.edgecolor": "#BBA58F", "xtick.color": "#4A382C",
+                         "ytick.color": "#4A382C"})
+
+
+# ===================== APLICACIÓN =====================
 st.set_page_config(page_title="Selección de método de explotación", page_icon="⛏️", layout="wide")
-st.title("⛏️ Selección del método de explotación")
-st.caption("Puntaje total = Geometría y leyes + Mineral + Techo + Piso. "
-           "Un valor de -49 en cualquier cuadro descarta el método.")
+aplicar_estilo()
+st.title("Selección del método de explotación")
 
 yacimiento = formulario()
 resultados = calcular(yacimiento)
