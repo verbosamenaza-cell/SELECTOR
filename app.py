@@ -253,17 +253,6 @@ ESTILO_PDF = {"font.family": ["Times New Roman", "STIXGeneral"],
 
 # Comentarios: (orden de costo del libro, elegir si, cifras clave, verificar antes de decidir)
 # Cifras históricas del libro, leídas con OCR: contrastar con el original.
-SEGURIDAD = {
-    "Cielo abierto": "riesgo en taludes y flota; sin caída de techo.",
-    "Hundimiento por bloques": "hundimiento poco controlable y rocas colgadas.",
-    "Cámaras por subnivel": "personal fuera del vacío; cuidado en chimeneas.",
-    "Hundimiento por subniveles": "confiable; mecánica de rocas crítica en profundidad.",
-    "Tajeo largo": "estallidos de roca en profundidad; frentes altos.",
-    "Cámaras y pilares": "caída de techo y ventilación deficiente.",
-    "Cámaras almacén": "planchoneo y atoros en chutes.",
-    "Corte y relleno": "techo controlado; pirita en relave puede generar SO2.",
-    "Entibación con marcos": "trabajo manual con alta exposición.",
-}
 COSTOS = {
     "Cielo abierto": (None,
         "el desbroce real es menor que el de equilibrio: (costo subterráneo - costo a cielo abierto) / costo del estéril.",
@@ -322,26 +311,29 @@ def _fondo(lienzo, doc):
     lienzo.restoreState()
 
 
-def _comentarios(resultados, h2, normal):
-    story = [Paragraph("Comentarios para la decisión", h2)]
-    viables = [p for p in resultados if not p.descartado][:4]
-    for i, p in enumerate(viables, 1):
-        zonas = {"mineral": p.mineral, "techo": p.techo, "piso": p.piso}
-        debil = min(zonas, key=zonas.get)
-        orden, elegir, cifras, verificar = COSTOS[p.metodo]
-        costo = f"costo {orden}.º de 8" if orden else "sin orden de costo en el libro"
-        texto = (f"<b>{i}. {p.metodo}</b> ({p.total} puntos, {costo})<br/>"
-                 f"<b>Elegir si:</b> {elegir}<br/>"
-                 f"<b>Cifras:</b> {cifras}<br/>"
-                 f"<b>Seguridad:</b> {SEGURIDAD[p.metodo]}<br/>"
-                 f"<b>Verificar:</b> {verificar} Zona más débil: {debil} ({zonas[debil]}).")
-        story += [Paragraph(texto, normal), Spacer(1, 6)]
-    if len(viables) > 1:
-        a, b = viables[0], viables[1]
-        story.append(Paragraph(
-            f"<b>Decisión:</b> comparar VAN, dilución y ritmo de producción de "
-            f"{a.metodo} y {b.metodo} (diferencia: {a.total - b.total} puntos).", normal))
-    return story
+def _comentarios(y, resultados, h2, normal):
+    """Un solo comentario de decisión con las variables que más pesan."""
+    story = [Paragraph("Comentario para la decisión", h2)]
+    viables = [p for p in resultados if not p.descartado]
+    if not viables:
+        return story + [Paragraph("Ningún método es viable: revisar los datos de entrada.", normal)]
+    p = viables[0]
+    zonas = {"mineral": p.mineral, "techo": p.techo, "piso": p.piso}
+    debil = min(zonas, key=zonas.get)
+    g = getattr(y, debil)
+    orden, _, cifras, verificar = COSTOS[p.metodo]
+    ventaja = f", {p.total - viables[1].total} sobre {viables[1].metodo}" if len(viables) > 1 else ""
+    costo = f"costo {orden}.º de 8" if orden else "costo por evaluar aparte"
+    potencia, buz = dimensiones(y)
+    texto = (
+        f"<b>{p.metodo}</b> ({p.total} puntos{ventaja}; {costo}). "
+        f"Cuerpo {FORMA[y.forma].lower()}, potencia {potencia:g} m, buzamiento {buz:g}°, "
+        f"leyes de distribución {DISTRIBUCION[y.distribucion].lower()}, "
+        f"techo a {y.profundidad_m or 0:g} m. Zona crítica: {debil} "
+        f"(resistencia {RESISTENCIA[g.resistencia].lower()}, espaciamiento "
+        f"{ESPACIAMIENTO[g.espaciamiento].lower()}). Referencia: {cifras} "
+        f"<b>Adoptar solo si se confirma:</b> {verificar}")
+    return story + [Paragraph(texto, normal), Spacer(1, 6)]
 
 
 def _png(fig):
@@ -393,7 +385,7 @@ def _construir_pdf(y, resultados):
              Image(_png(corte_deposito(y)), width=17 * cm, height=7.8 * cm),
              Paragraph("Esquema conceptual: rumbo N-S, coordenadas locales desde cero, "
                        "extensión y leyes ilustrativas.", normal),
-             *_comentarios(resultados, h2, normal),
+             *_comentarios(y, resultados, h2, normal),
              Paragraph("Datos ingresados", h2)]
 
     filas = [["Parámetro", "Valor"], ["Forma", FORMA[y.forma]], ["Potencia", POTENCIA[y.potencia]],
@@ -509,16 +501,26 @@ def geometria_deposito(y, potencia, buzamiento):
     d = np.radians(buzamiento)
 
     def semiespesor(a, b):  # a: rumbo, b: buzamiento, ambos entre -1 y 1
+        # Engrosamientos y adelgazamientos (pinch & swell)
+        fuerza = 0.45 if y.forma == "I" else 0.28
+        h = potencia / 2 * (1 + fuerza * np.sin(5 * a + 2 * b) * np.cos(3 * b - a)
+                            + 0.12 * np.sin(11 * a - 7 * b))
         if masivo:
-            return potencia / 2 * np.sqrt(np.clip(1 - a**2 - b**2, 0, None))
-        h = np.full(np.shape(a), potencia / 2)
-        if y.forma == "I":
-            h = h * (1 + 0.45 * np.sin(4 * a + 1) * np.cos(5 * b))
-        return h
+            return h * np.sqrt(np.clip(1 - a**2 - b**2, 0, None))
+        return h * np.sqrt(np.clip(1 - a**8, 0, 1) * np.clip(1 - b**8, 0, 1))  # bordes en cuña
 
     def mundo(a, b, w):
-        v = b * ancho / 2
-        return (este + v * np.cos(d) + w * np.sin(d), norte + a * largo / 2,
+        if masivo:  # contorno lobulado
+            t = np.arctan2(b, a)
+            ka = kb = 1 + 0.22 * np.sin(3 * t + 1) + 0.12 * np.sin(5 * t) + 0.06 * np.sin(9 * t)
+        else:  # bordes dentados, distintos en rumbo y buzamiento
+            ka = 1 + 0.12 * np.sin(3 * b + 0.5) + 0.06 * np.sin(9 * b)
+            kb = 1 + 0.18 * np.sin(4 * a + 1) + 0.07 * np.sin(11 * a)
+        # Ondulación de la estructura en rumbo y buzamiento
+        amp = min(max(0.25 * potencia, 9.0), 22.0) * (1.5 if y.forma == "I" else 1.0)
+        w = w + amp * (np.sin(2.3 * a + 0.5) * np.cos(1.7 * b) + 0.4 * np.sin(5 * a + 3 * b))
+        v = b * ancho / 2 * kb
+        return (este + v * np.cos(d) + w * np.sin(d), norte + a * largo / 2 * ka,
                 -v * np.sin(d) + w * np.cos(d))
 
     if masivo:  # malla polar para cerrar bien el contorno
@@ -622,9 +624,9 @@ def figura_deposito(y, potencia, buzamiento):
                     colorscale=[[0, "#4A4A52"], [0.5, "#C99A06"], [1, "#FFF08A"]],
                     colorbar=dict(title="Ley relativa", thickness=12)),
         hovertemplate="E %{x:.0f}<br>N %{y:.0f}<br>Cota %{z:.0f}<extra>Mineral</extra>"))
-    for (cx, cy, cz), nombre, color in zip(cajas, ("Caja techo", "Caja piso"),
-                                           ("#A1A1AA", "#6E6E76")):
-        fig.add_trace(go.Surface(x=cx, y=cy, z=cz, name=nombre, opacity=0.25,
+    for (cx, cy, cz), nombre, color in zip(cajas, ("Contacto con techo", "Contacto con piso"),
+                                           ("#C99A06", "#8C7224")):
+        fig.add_trace(go.Surface(x=cx, y=cy, z=cz, name=nombre, opacity=0.35,
                                  showscale=False, colorscale=[[0, color], [1, color]],
                                  hovertemplate=f"<extra>{nombre}</extra>"))
     lado = max(largo, ancho) * 0.75
@@ -644,7 +646,8 @@ def figura_deposito(y, potencia, buzamiento):
 
 
 def seccion_deposito(y):
-    st.subheader("Depósito (esquema conceptual)")
+    tipo = "Cuerpo" if y.forma != "T" else "Manto" if dimensiones(y)[1] < 20 else "Veta"
+    st.subheader(f"{tipo} (esquema conceptual)")
     potencia, buz = dimensiones(y)
     st.plotly_chart(figura_deposito(y, potencia, buz))
     st.caption(f"Rumbo N-S referencial · buzamiento {buz:g}° E · potencia {potencia:g} m · "
