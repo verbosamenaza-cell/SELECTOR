@@ -67,7 +67,7 @@ _GEOMETRIA = {
     "Hundimiento por bloques":    (4, 2, 0,   -49, 0, 2, 4,  3, 2, 4,   4, 2, 0),
     "Cámaras por subnivel":       (2, 2, 1,   1, 2, 4, 3,    2, 1, 4,   3, 3, 1),
     "Hundimiento por subniveles": (3, 4, 1,   -49, 0, 4, 4,  1, 1, 4,   4, 2, 0),
-    "Tajeo largo":                (-49, 4, -49, 4, 0, -49, -49, 4, 0, -49, 4, 2, 0),
+    "Tajeo largo":                (-49, 0, -49, 4, 0, -49, -49, 4, 0, -49, 4, 2, 0),
     "Cámaras y pilares":          (0, 4, 2,   4, 2, -49, -49, 4, 1, 0,  3, 3, 3),
     "Cámaras almacén":            (2, 2, 1,   1, 2, 4, 3,    2, 1, 4,   3, 2, 1),
     "Corte y relleno":            (0, 4, 2,   4, 4, 0, 0,    0, 3, 4,   3, 3, 3),
@@ -95,7 +95,7 @@ _TECHO = {
     "Tajeo largo":                (4, 2, 0,   4, 4, 3, 0,    4, 2, 0),
     "Cámaras y pilares":          (0, 3, 4,   0, 1, 2, 4,    0, 2, 4),
     "Cámaras almacén":            (4, 2, 1,   4, 4, 3, 0,    4, 2, 0),
-    "Corte y relleno":            (3, 2, 2,   3, 3, 2, 2,    3, 4, 2),  # ajustado a Cuadro 1.20
+    "Corte y relleno":            (3, 2, 2,   3, 3, 2, 2,    4, 3, 2),  # ajustado a Cuadro 1.20
     "Entibación con marcos":      (3, 2, 2,   3, 3, 2, 2,    4, 3, 2),
 }
 _PISO = {
@@ -105,8 +105,8 @@ _PISO = {
     "Hundimiento por subniveles": (0, 2, 4,   0, 1, 3, 4,    0, 2, 4),
     "Tajeo largo":                (2, 3, 3,   1, 2, 4, 3,    1, 3, 3),
     "Cámaras y pilares":          (0, 2, 4,   0, 1, 3, 3,    0, 3, 3),
-    "Cámaras almacén":            (2, 3, 3,   2, 3, 3, 2,    2, 3, 3),
-    "Corte y relleno":            (4, 2, 2,   4, 4, 2, 2,    3, 4, 2),  # ajustado a Cuadro 1.20
+    "Cámaras almacén":            (2, 3, 3,   2, 3, 3, 2,    2, 2, 3),
+    "Corte y relleno":            (4, 2, 2,   4, 4, 2, 2,    4, 4, 2),  # ajustado a Cuadro 1.20
     "Entibación con marcos":      (4, 2, 2,   4, 4, 2, 2,    4, 4, 2),
 }
 
