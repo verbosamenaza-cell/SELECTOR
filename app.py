@@ -19,6 +19,7 @@ import logging
 import shutil
 import subprocess
 import tempfile
+import threading
 from dataclasses import astuple, dataclass
 from datetime import datetime
 from functools import lru_cache
@@ -241,10 +242,16 @@ def _png(fig, dpi=130, transparent=False, formato="png"):
     return buf.getvalue()
 
 
+# rc_context modifica rcParams GLOBALES: si dos sesiones/hilos de Streamlit lo usan a la vez,
+# uno puede dejar el estilo del otro (p. ej. fondo oscuro de pantalla en el PDF). El candado
+# serializa los renderizados.
+_RC_LOCK = threading.RLock()
+
+
 def _renderizar(constructor, estilo, *args, dpi=130, transparent=False, formato="png"):
     """Construye y guarda la figura dentro del mismo contexto de estilo (los ticks se
     crean de forma diferida, así que el estilo debe seguir activo al guardar)."""
-    with rc_context(estilo):
+    with _RC_LOCK, rc_context(estilo):
         fig = constructor(*args)
         return None if fig is None else _png(fig, dpi, transparent, formato)
 
@@ -402,7 +409,8 @@ ORO = colors.HexColor("#FFD72E")
 TEXTO = colors.HexColor("#141416")
 PALETA_PDF = ("#E5B50B", "#A9A9B0", "#C0473C")
 # STIXGeneral viene con matplotlib: evita buscar fuentes del sistema (lento) en cada figura
-ESTILO_PDF = {"font.family": "serif", "font.serif": ["STIXGeneral"],
+ESTILO_PDF = {"figure.facecolor": "white", "axes.facecolor": "white", "savefig.facecolor": "white",
+              "font.family": "serif", "font.serif": ["STIXGeneral"],
               "text.color": "#141416", "axes.labelcolor": "#2B2B30",
               "axes.edgecolor": "#8A8A92", "xtick.color": "#141416", "ytick.color": "#141416"}
 
